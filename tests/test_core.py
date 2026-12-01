@@ -172,6 +172,26 @@ class TestAgentLoop(unittest.TestCase):
         self.assertEqual([e for e in events if e["type"] == "tool_call"], [])
         self.assertIn("归墟", events[-1]["content"])
 
+    def test_问了库外游戏时说清边界而不是反问(self):
+        """用户报了「原神」但库里没有——该说"我没有它的数据"，
+        而不是反问"你问的是哪款游戏"（那是在审问用户）。"""
+        from app.agent import run
+
+        events = list(run("原神为什么差评那么多", session_id="t-outside"))
+        self.assertEqual([e for e in events if e["type"] == "tool_call"], [])
+        answer = events[-1]["content"]
+        self.assertIn("原神", answer)          # 认得出用户问的是哪款
+        self.assertIn("没有", answer)          # 明确说缺数据
+        self.assertNotIn("你问的是哪款游戏", answer)
+
+    def test_库内游戏不会被误判成库外(self):
+        from app.llm import MockLLM
+
+        for q in ("归墟为什么差评这么多", "星海清扫队最近更新怎么样"):
+            self.assertEqual(MockLLM._unknown_game(q), "", q)
+        self.assertEqual(MockLLM._unknown_game("为什么差评这么多"), "")
+        self.assertEqual(MockLLM._unknown_game("这个游戏为什么差评多"), "")
+
     def test_模型异常时给出error事件而不是崩溃(self):
         from app.agent import run
 

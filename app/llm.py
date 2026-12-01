@@ -64,6 +64,18 @@ class MockLLM:
         version = self._guess_version(question, game)
 
         if not game and not called:
+            # 用户报了游戏名，但样例库里没有这款 —— 这是数据边界，不是歧义。
+            # 直接说清缺什么，别让用户把名字再报一遍，那是在审问用户。
+            unknown = self._unknown_game(question)
+            if unknown:
+                return {
+                    "content": f"我手上没有《{unknown}》的评论数据。当前样例库只有："
+                    + "、".join(all_game_names())
+                    + "。要分析这一款，需要先把它的评论导进来——"
+                    "`scripts/import_reviews.py` 支持从 CSV / JSONL 导入外部数据集，"
+                    "用法见 README「接真实数据集」。",
+                    "tool_calls": [],
+                }
             return {
                 "content": "你问的是哪款游戏？这批样例数据里有："
                 + "、".join(all_game_names())
@@ -113,6 +125,31 @@ class MockLLM:
         lines.append("直接问就行，比如「归墟 1.3 为什么差评这么多」，"
                      "或「星海清扫队 2.1 和 2.0 比，口碑差在哪」。")
         return "\n".join(lines)
+
+    # 问题里这些词不是游戏名，抽出来要丢掉
+    _NOT_GAME = ("这个", "那个", "这款", "那款", "上述", "请问", "想问", "我想知道",
+                 "游戏", "玩家", "它", "你们", "最近", "这次", "更新",
+                 "为什么", "为啥", "怎么会", "怎么")
+
+    @classmethod
+    def _unknown_game(cls, question: str) -> str:
+        """问题里提到、但样例库里没有的游戏名。抽不到就返回空。
+
+        存在的意义：mock 模式下没有真模型去理解「原神」是个游戏名，
+        但它明显不等于「用户没说游戏」——这两种情况要给两种回答。
+        """
+        hit = re.search(
+            r"([\u4e00-\u9fa5A-Za-z0-9]{2,12}?)(?:为什么|为啥|怎么会|的差评|差评|口碑|最近更新|这次更新)",
+            question,
+        )
+        if not hit:
+            return ""
+        cand = hit.group(1).strip()
+        for word in cls._NOT_GAME:
+            cand = cand.replace(word, "")
+        if len(cand) < 2 or cand in all_game_names():   # 空 / 太短 / 库里本来就有
+            return ""
+        return cand
 
     @staticmethod
     def _guess_game(question: str) -> str:
