@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 .env
 eval/report.md
+
+# 本地临时文件
+tmp_*.txt

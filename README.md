@@ -159,11 +159,11 @@ python eval/run_eval.py                 # 16 条用例，产出 eval/report.md
 ```
 app/            业务代码（agent / tools / aspects / retriever / memory / llm / server）
 data/           reviews.json + games.json
-scripts/        gen_reviews.py（造样例数据）
+scripts/        gen_reviews.py（造样例数据）+ import_reviews.py（导入外部数据集）
 eval/           questions.jsonl + run_eval.py + report.md
 tests/          零依赖单元测试
 static/         单页前端
-docs/           截图（旧版文案，待重截）
+docs/           截图
 ```
 
 ## Roadmap
