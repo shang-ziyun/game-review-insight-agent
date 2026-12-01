@@ -56,9 +56,7 @@ body::before {
   display: grid;
   grid-template-columns: 272px minmax(0, 1fr);
   height: 100vh;
-}
-
-/* ---------- 侧栏 ---------- */
+}/* ---------- 侧栏 ---------- */
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -446,7 +444,10 @@ textarea#q::placeholder { color: #5d667a; }
 .scrim { display: none; }
 
 @media (max-width: 860px) {
-  .app { grid-template-columns: 1fr; }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .topbar { min-width: 0; }
+  .topbar .crumb { display: none; }
+  .top-actions { flex-shrink: 0; }
   .sidebar {
     position: fixed; inset: 0 auto 0 0; z-index: 40;
     width: 272px;
@@ -467,6 +468,8 @@ textarea#q::placeholder { color: #5d667a; }
   .suggest { grid-template-columns: 1fr; }
   .topbar { padding: 11px 14px; }
   .switch span { display: none; }
+  .composer-foot { font-size: 10.5px; }
+  #footNote { display: none; }
 }
 
 /* 动画 */
