@@ -15,6 +15,7 @@ import json
 import pathlib
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -23,10 +24,21 @@ if str(ROOT) not in sys.path:
 from app import config  # noqa: E402
 from app.agent import run  # noqa: E402
 from app.memory import memory  # noqa: E402
+from app.tools import TOOLS, get_index  # noqa: E402
 
 STATIC = ROOT / "static"
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".js": "application/javascript; charset=utf-8", ".svg": "image/svg+xml"}
+
+TOOL_META = [
+    {
+        "name": t["function"]["name"],
+        "description": t["function"]["description"],
+        "params": list(t["function"]["parameters"].get("properties", {}).keys()),
+    }
+    for t in TOOLS
+]
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,23 +71,27 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- 路由 ----------
     def do_GET(self) -> None:
-        if self.path in ("/", "/index.html"):
+        path = urlsplit(self.path).path  # 忽略 ?q=xxx 这类查询串
+        if path in ("/", "/index.html"):
             self._file(STATIC / "index.html")
-        elif self.path == "/api/health":
+        elif path == "/api/health":
             self._json({
                 "provider": config.PROVIDER,
                 "model": config.MODEL if config.PROVIDER != "mock" else "mock(规则模拟)",
                 "max_steps": config.MAX_STEPS,
+                "max_history_turns": config.MAX_HISTORY_TURNS,
+                "chunks": len(get_index().docs),
+                "tools": TOOL_META,
             })
-        elif self.path.startswith("/api/memory/"):
-            self._json(memory.stats(self.path.rsplit("/", 1)[-1]))
-        elif self.path.startswith("/static/"):
-            self._file(STATIC / self.path[len("/static/"):])
+        elif path.startswith("/api/memory/"):
+            self._json(memory.stats(path.rsplit("/", 1)[-1]))
+        elif path.startswith("/static/"):
+            self._file(STATIC / path[len("/static/"):])
         else:
             self._json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
-        if self.path != "/api/chat":
+        if urlsplit(self.path).path != "/api/chat":
             self._json({"error": "not found"}, 404)
             return
         length = int(self.headers.get("Content-Length") or 0)

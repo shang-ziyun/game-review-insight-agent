@@ -14,6 +14,10 @@ GAMES_FILE = ROOT / "data" / "games.json"
 
 _index: BM25Index | None = None
 
+# 查询里出现这些词，说明用户确实在问版本/修复，此时版本公告可以正常参与排序
+VERSION_WORDS = ("版本", "更新", "改动", "修复", "补丁", "公告", "削弱", "加强")
+
+
 
 def _split_chunks(markdown: str, source: str) -> list[dict]:
     """按二级标题切块，块是检索与引用的最小单位。"""
@@ -45,7 +49,16 @@ def get_index() -> BM25Index:
 # ---------- 工具实现 ----------
 
 def search_wiki(query: str, top_k: int = 3) -> str:
-    hits = get_index().search(query, top_k=top_k)
+    # 先多召回一些候选，再做一次"来源先验"重排：
+    # 版本公告里常有"XX 机制描述与实机不符"这类句子，字面命中率很高但答不了"怎么打"，
+    # 用户没问版本/修复时不应该是第一条。这类领域先验比调 BM25 参数有效得多。
+    candidates = get_index().search(query, top_k=max(top_k * 4, 12))
+    if not any(w in query for w in VERSION_WORDS):
+        for c in candidates:
+            if "版本更新" in c["source"]:
+                c["score"] = round(c["score"] * 0.55, 3)
+        candidates.sort(key=lambda c: -c["score"])
+    hits = candidates[:top_k]
     if not hits:
         return "知识库中没有匹配内容。"
     lines = []

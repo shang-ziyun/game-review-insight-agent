@@ -4,163 +4,105 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>星轨小助手 · 游戏攻略 Agent</title>
-<style>
-  :root{
-    --bg:#0f1115; --panel:#171a21; --line:#262b35; --text:#e6e9ef;
-    --muted:#8b93a5; --accent:#4d8dff; --ok:#3ecf8e; --warn:#f5a623;
-  }
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);
-    font:14px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
-    display:flex;flex-direction:column;height:100vh}
-  header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;
-    align-items:center;gap:12px;background:var(--panel)}
-  .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#4d8dff,#8b5cf6);
-    display:grid;place-items:center;font-weight:700}
-  h1{font-size:15px;margin:0;font-weight:600}
-  .sub{font-size:12px;color:var(--muted)}
-  .badge{margin-left:auto;font-size:12px;color:var(--muted);border:1px solid var(--line);
-    padding:4px 10px;border-radius:999px}
-  main{flex:1;overflow-y:auto;padding:22px 20px 8px}
-  .wrap{max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
-  .msg{display:flex;gap:10px}
-  .avatar{width:28px;height:28px;border-radius:8px;flex:0 0 28px;display:grid;place-items:center;
-    font-size:12px;background:#232833}
-  .msg.user .avatar{background:#2b3550}
-  .bubble{background:var(--panel);border:1px solid var(--line);border-radius:12px;
-    padding:10px 14px;white-space:pre-wrap;word-break:break-word;max-width:100%}
-  .msg.user .bubble{background:#1c2333;border-color:#2c3550}
-  .trace{border:1px dashed var(--line);border-radius:10px;padding:8px 12px;margin-top:8px;
-    font-size:12.5px;color:var(--muted)}
-  .trace .step{margin:3px 0}
-  .trace .k{color:var(--accent)}
-  .trace .r{color:var(--ok)}
-  .chips{max-width:860px;margin:0 auto 10px;display:flex;gap:8px;flex-wrap:wrap}
-  .chip{font-size:12.5px;padding:6px 11px;border-radius:999px;border:1px solid var(--line);
-    background:var(--panel);color:var(--muted);cursor:pointer}
-  .chip:hover{color:var(--text);border-color:#3a4252}
-  footer{border-top:1px solid var(--line);padding:12px 20px 16px;background:var(--panel)}
-  .inputbar{max-width:860px;margin:0 auto;display:flex;gap:10px}
-  textarea{flex:1;resize:none;height:46px;padding:12px 14px;border-radius:12px;
-    border:1px solid var(--line);background:#12151b;color:var(--text);font:inherit;outline:none}
-  textarea:focus{border-color:var(--accent)}
-  button{padding:0 20px;border:0;border-radius:12px;background:var(--accent);color:#fff;
-    font-weight:600;cursor:pointer}
-  button:disabled{opacity:.5;cursor:not-allowed}
-  .tip{max-width:860px;margin:8px auto 0;font-size:11.5px;color:var(--muted)}
-</style>
+<link rel="stylesheet" href="/static/styles.css" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>✦</text></svg>" />
 </head>
 <body>
-<header>
-  <div class="logo">星</div>
-  <div>
-    <h1>星轨小助手</h1>
-    <div class="sub">攻略检索 · 榜单查询 · 配装测算（ReAct Agent）</div>
+<div class="app">
+  <!-- ============ 侧栏 ============ -->
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round">
+          <ellipse cx="12" cy="12" rx="9.2" ry="4.4" transform="rotate(-28 12 12)" opacity=".85"/>
+          <circle cx="12" cy="12" r="2.6" fill="#fff" stroke="none"/>
+          <circle cx="20.2" cy="7.4" r="1.5" fill="#fff" stroke="none"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>星轨小助手</h1>
+        <p>ReAct Agent · v1.1</p>
+      </div>
+    </div>
+
+    <div class="side-card">
+      <div class="side-label">运行状态</div>
+      <div class="status-row">
+        <span class="dot" id="dot"></span>
+        <span id="statusText">连接中…</span>
+      </div>
+      <div class="status-sub" id="statusSub">正在读取后端配置</div>
+    </div>
+
+    <div class="side-card">
+      <div class="side-label">可用工具 <span id="toolCount" style="margin-left:auto;font-family:var(--mono)"></span></div>
+      <div id="toolList"></div>
+    </div>
+
+    <div class="side-card">
+      <div class="side-label">会话记忆</div>
+      <dl class="meter">
+        <dt>已记住轮次</dt><dd id="mTurns">0</dd>
+        <dt>窗口截断</dt><dd id="mTrunc">0</dd>
+        <dt>知识库切块</dt><dd id="mChunks">—</dd>
+        <dt>推理上限</dt><dd id="mSteps">—</dd>
+      </dl>
+    </div>
+
+    <div class="side-foot">
+      <a class="side-link" href="https://github.com/shang-ziyun/tap-guide-agent" target="_blank" rel="noopener">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        查看源码 / README
+      </a>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <!-- ============ 主区 ============ -->
+  <div class="main">
+    <div class="topbar">
+      <button class="ghost-btn menu-btn" id="menuBtn" aria-label="菜单">☰</button>
+      <h2>对话</h2>
+      <span class="crumb" id="sidCrumb"></span>
+      <div class="top-actions">
+        <label class="switch" title="显示模型每一步的思考与工具调用">
+          <input type="checkbox" id="traceToggle" checked />
+          <span class="track"></span>
+          <span>决策路径</span>
+        </label>
+        <button class="ghost-btn" id="clearBtn">清空</button>
+      </div>
+    </div>
+
+    <div class="scroll" id="scroll">
+      <div class="thread" id="thread">
+        <section class="hero" id="hero">
+          <span class="hero-badge">✦ Function Calling · ReAct · BM25 检索 · 会话记忆</span>
+          <h3>问点什么，我会<em>先查资料再回答</em></h3>
+          <p>左侧的每一次工具调用都会被实时记录下来。你能看到模型在"想什么、调什么、拿到什么"，而不是只拿到一段凭空生成的文字。</p>
+          <div class="suggest" id="suggest"></div>
+        </section>
+      </div>
+    </div>
+
+    <div class="composer-wrap">
+      <div class="composer">
+        <div class="composer-row">
+          <textarea id="q" rows="1" placeholder="例如：熔核巨像二阶段怎么打？"></textarea>
+          <button class="send" id="send" aria-label="发送">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+          </button>
+        </div>
+        <div class="composer-foot">
+          <span class="kbd">Enter</span> 发送
+          <span class="kbd">Shift</span>+<span class="kbd">Enter</span> 换行
+          <span class="right" id="footNote">演示数据为虚构游戏《星轨纪元》</span>
+        </div>
+      </div>
+    </div>
   </div>
-  <div class="badge" id="badge">连接中…</div>
-</header>
-
-<main><div class="wrap" id="log"></div></main>
-
-<div class="chips" id="chips">
-  <div class="chip">熔核巨像二阶段怎么打？</div>
-  <div class="chip">暴击率堆到多少合适？</div>
-  <div class="chip">攻击 3000 暴击率 45% 暴击伤害 150% 帮我算期望伤害</div>
-  <div class="chip">回合制 RPG 有哪些评分高的？</div>
-  <div class="chip">它掉什么装备？</div>
 </div>
 
-<footer>
-  <div class="inputbar">
-    <textarea id="q" placeholder="问点什么，比如：熔核巨像的破盾轴怎么排？"></textarea>
-    <button id="send">发送</button>
-  </div>
-  <div class="tip">演示数据为虚构游戏《星轨纪元》；工具调用过程会实时展示在上方，便于观察 Agent 的决策路径。</div>
-</footer>
-
-<script>
-const logEl = document.getElementById('log');
-const sendBtn = document.getElementById('send');
-const inputEl = document.getElementById('q');
-const sessionId = 'web-' + Math.random().toString(36).slice(2, 9);
-
-function el(tag, cls, text){ const n = document.createElement(tag); if(cls) n.className = cls; if(text) n.textContent = text; return n; }
-
-function addUser(text){
-  const m = el('div','msg user'); m.appendChild(el('div','avatar','我'));
-  m.appendChild(el('div','bubble', text)); logEl.appendChild(m); scroll();
-}
-
-function addAssistant(){
-  const m = el('div','msg bot'); m.appendChild(el('div','avatar','星'));
-  const bubble = el('div','bubble',''); const trace = el('div','trace','');
-  bubble.textContent = '思考中…'; m.appendChild(bubble); m.appendChild(trace);
-  logEl.appendChild(m); scroll();
-  return { bubble, trace, traceLines: [] };
-}
-
-function renderTrace(ctx){
-  ctx.trace.innerHTML = '';
-  ctx.traceLines.forEach(({kind, text}) => {
-    const d = el('div','step');
-    const k = el('span', kind === 'call' ? 'k' : 'r', kind === 'call' ? '▶ 调用 ' : '✓ 返回 ');
-    d.appendChild(k); d.appendChild(document.createTextNode(text));
-    ctx.trace.appendChild(d);
-  });
-}
-
-function scroll(){ const main = document.querySelector('main'); main.scrollTop = main.scrollHeight; }
-
-async function ask(question){
-  addUser(question);
-  const ctx = addAssistant();
-  sendBtn.disabled = true;
-  try{
-    const resp = await fetch('/api/chat', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({question, session_id: sessionId})
-    });
-    const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = '';
-    while(true){
-      const {value, done} = await reader.read(); if(done) break;
-      buf += dec.decode(value, {stream:true});
-      const parts = buf.split('\n\n'); buf = parts.pop();
-      for(const part of parts){
-        const line = part.trim(); if(!line.startsWith('data:')) continue;
-        const ev = JSON.parse(line.slice(5).trim());
-        if(ev.type === 'tool_call'){
-          ctx.traceLines.push({kind:'call', text:`${ev.name}(${JSON.stringify(ev.args)})`});
-          renderTrace(ctx);
-        } else if(ev.type === 'tool_result'){
-          ctx.traceLines.push({kind:'result', text:`${ev.name} → ${ev.preview.slice(0,120).replace(/\n/g,' ')}…`});
-          renderTrace(ctx);
-        } else if(ev.type === 'final'){
-          ctx.bubble.textContent = ev.content || '(空回复)';
-        } else if(ev.type === 'error'){
-          ctx.bubble.textContent = '⚠ ' + ev.message;
-        }
-        scroll();
-      }
-    }
-  }catch(e){
-    ctx.bubble.textContent = '⚠ 请求失败：' + e.message;
-  }finally{
-    sendBtn.disabled = false;
-  }
-}
-
-sendBtn.onclick = () => {
-  const q = inputEl.value.trim(); if(!q) return;
-  inputEl.value = ''; ask(q);
-};
-inputEl.addEventListener('keydown', e => {
-  if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); sendBtn.click(); }
-});
-document.querySelectorAll('.chip').forEach(c => c.onclick = () => ask(c.textContent));
-
-fetch('/api/health').then(r => r.json()).then(d => {
-  document.getElementById('badge').textContent = `模型：${d.model}`;
-}).catch(() => { document.getElementById('badge').textContent = '后端未连接'; });
-</script>
+<script src="/static/app.js"></script>
 </body>
 </html>

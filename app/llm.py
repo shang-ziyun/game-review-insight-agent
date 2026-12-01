@@ -97,36 +97,42 @@ class MockLLM:
 
     @staticmethod
     def _compose(observations: list[str], question: str = "") -> str:
-        """从工具结果里挑与问题最相关的句子拼答案（模拟模型的摘要能力）。"""
+        """mock 模式不做"生成"，只做"直出"：
+
+        - 检索结果 → 取 BM25 排名第一的切块，摘前两句原文，并标出来源；
+        - 榜单/测算 → 结构化文本原样输出。
+        这样答案质量 == 检索质量，不会出现"规则拼句子拼出个跑题答案"的尴尬，
+        也让评测分数真正反映检索与工具选择，而不是模板文笔。
+        """
         if not observations:
             return "知识库暂无相关记录。"
-        q_bigrams = {question[i : i + 2] for i in range(len(question) - 1)}
 
-        def score(sentence: str) -> float:
-            hits = sum(1 for i in range(len(sentence) - 1) if sentence[i : i + 2] in q_bigrams)
-            return hits / (len(sentence) + 1) ** 0.5
+        wiki = [o for o in observations if o.lstrip().startswith("【")]
+        others = [o for o in observations if not o.lstrip().startswith("【")]
+        parts: list[str] = []
 
-        scored: list[tuple[float, int, int, str]] = []
-        for rank, obs in enumerate(observations):
-            # 去掉【来源 · 标题】这类元信息，只留正文句子
-            body = "\n".join(l for l in obs.splitlines() if not l.strip().startswith("【"))
-            for pos, sentence in enumerate(re.split(r"[。；\n]", body)):
-                sentence = sentence.strip(" ｜|")
-                if len(sentence) < 6:
-                    continue
-                # 排在前面的 chunk 更相关，给一点位置权重
-                scored.append((score(sentence) * (1 - 0.12 * rank), rank, pos, sentence))
+        if wiki:
+            head = re.match(r"【([^】]+)】(?:\(BM25=[^)]*\))?\n(.*)", wiki[0], re.S)
+            title, body = (head.group(1), head.group(2)) if head else ("知识库", wiki[0])
+            sentences = [s.strip() for s in re.split(r"[。\n]", body) if len(s.strip()) > 5]
+            excerpt = "。".join(sentences[:2])
+            if excerpt:
+                excerpt += "。"
+            if len(excerpt) > 240:
+                excerpt = excerpt[:240] + "…"
+            parts.append(f"**{title}**\n{excerpt}".rstrip())
 
-        scored.sort(key=lambda x: x[0], reverse=True)
-        best = scored[:3]
-        # 选中的句子按原文顺序输出，读起来才像人话
-        best.sort(key=lambda x: (x[1], x[2]))
-        seen = [item[3] for item in best]
-        body = "\n".join(f"· {s}" for s in seen)
+            cited = [m.group(1) for w in wiki[1:] if (m := re.match(r"【([^】]+)】", w))]
+            if cited:
+                parts.append("另见：" + "、".join(cited))
+
+        if others:
+            parts.append(others[0].strip())
+
         return (
-            "根据知识库与工具计算结果：\n\n"
-            f"{body}\n\n"
-            "以上内容来自检索到的资料与工具测算，若与当前版本不符请以官方公告为准。"
+            "\n\n".join(parts)
+            + "\n\n（mock 模式不做生成：以上为检索原文与工具计算结果。"
+              "接入真实模型后，这一段会由模型改写为自然语言回答。）"
         )
 
 

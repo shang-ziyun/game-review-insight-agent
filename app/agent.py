@@ -11,6 +11,7 @@
 * 每一步都以事件 yield 出去，方便前端展示、也方便离线评测统计步数。
 """
 import json
+import time
 
 from . import config
 from .llm import SYSTEM_PROMPT, build_llm
@@ -20,6 +21,7 @@ from .tools import TOOLS, call_tool
 
 def run(question: str, session_id: str = "default", llm=None):
     llm = llm or build_llm()
+    t0 = time.perf_counter()
     shown = question
     enriched = memory.enrich(session_id, question)
     messages = (
@@ -28,7 +30,11 @@ def run(question: str, session_id: str = "default", llm=None):
         + [{"role": "user", "content": enriched}]
     )
 
-    yield {"type": "start", "provider": getattr(llm, "name", "unknown")}
+    yield {
+        "type": "start",
+        "provider": getattr(llm, "name", "unknown"),
+        "rewritten": enriched != question,  # 本轮是否做了指代补全
+    }
 
     for step in range(1, config.MAX_STEPS + 1):
         try:
@@ -41,7 +47,12 @@ def run(question: str, session_id: str = "default", llm=None):
         if not calls:
             answer = (reply.get("content") or "").strip()
             memory.add(session_id, shown, answer)
-            yield {"type": "final", "content": answer, "steps": step}
+            yield {
+                "type": "final",
+                "content": answer,
+                "steps": step,
+                "ms": round((time.perf_counter() - t0) * 1000, 1),
+            }
             return
 
         messages.append(
@@ -63,12 +74,15 @@ def run(question: str, session_id: str = "default", llm=None):
         )
         for call in calls:
             yield {"type": "tool_call", "step": step, "name": call["name"], "args": call["arguments"]}
+            t_tool = time.perf_counter()
             result = call_tool(call["name"], call["arguments"])
             yield {
                 "type": "tool_result",
                 "step": step,
                 "name": call["name"],
                 "preview": result[:300] + ("…" if len(result) > 300 else ""),
+                "chars": len(result),
+                "ms": round((time.perf_counter() - t_tool) * 1000, 1),
             }
             messages.append(
                 {"role": "tool", "tool_call_id": call["id"], "name": call["name"], "content": result}
