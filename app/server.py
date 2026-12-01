@@ -1,0 +1,121 @@
+"""零依赖 HTTP 服务：只用标准库，clone 下来就能跑。
+
+    python -m app.server          # 默认 http://127.0.0.1:8000
+
+接口与 FastAPI 版（app/main.py）完全一致：
+    GET  /              单页前端
+    GET  /api/health    当前 provider 与步数上限
+    POST /api/chat      SSE 事件流（start → tool_call/tool_result* → final）
+
+为什么用 http.server 而不是 FastAPI：这个项目要能在"没有网络装包"的机器上直接演示。
+SSE 的要点只有三条——Content-Type 为 text/event-stream、不设 Content-Length、
+每条事件用 \n\n 结尾并立刻 flush；满足这三条，浏览器 fetch 就能边收边渲染。
+"""
+import json
+import pathlib
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app import config  # noqa: E402
+from app.agent import run  # noqa: E402
+from app.memory import memory  # noqa: E402
+
+STATIC = ROOT / "static"
+MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8", ".svg": "image/svg+xml"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "TapGuideAgent/1.0"
+
+    def log_message(self, fmt, *args):  # 安静一点，别刷屏
+        if "/api/chat" not in self.path:
+            return
+
+    # ---------- 工具方法 ----------
+    def _json(self, payload: dict, status: int = 200) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _file(self, path: pathlib.Path) -> None:
+        if not path.exists() or not path.is_file():
+            self._json({"error": "not found"}, 404)
+            return
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", MIME.get(path.suffix, "application/octet-stream"))
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    # ---------- 路由 ----------
+    def do_GET(self) -> None:
+        if self.path in ("/", "/index.html"):
+            self._file(STATIC / "index.html")
+        elif self.path == "/api/health":
+            self._json({
+                "provider": config.PROVIDER,
+                "model": config.MODEL if config.PROVIDER != "mock" else "mock(规则模拟)",
+                "max_steps": config.MAX_STEPS,
+            })
+        elif self.path.startswith("/api/memory/"):
+            self._json(memory.stats(self.path.rsplit("/", 1)[-1]))
+        elif self.path.startswith("/static/"):
+            self._file(STATIC / self.path[len("/static/"):])
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def do_POST(self) -> None:
+        if self.path != "/api/chat":
+            self._json({"error": "not found"}, 404)
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            self._json({"error": "invalid json"}, 400)
+            return
+        question = (payload.get("question") or "").strip()
+        if not question:
+            self._json({"error": "question 不能为空"}, 400)
+            return
+        session_id = payload.get("session_id") or "default"
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        try:
+            for event in run(question, session_id):
+                chunk = "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+                self.wfile.write(chunk.encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return  # 用户提前关页面，正常情况，不用报错
+        finally:
+            self.close_connection = True
+
+
+def main() -> None:
+    port = int((sys.argv[1] if len(sys.argv) > 1 else 8000))
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"星轨小助手已启动：http://127.0.0.1:{port}  （provider={config.PROVIDER}）")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止")
+
+
+if __name__ == "__main__":
+    main()

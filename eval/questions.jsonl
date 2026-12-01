@@ -1,0 +1,16 @@
+{"id":"q01","q":"熔核巨像的护盾怎么破？","expect_tools":["search_wiki"],"expect_keywords":["破盾","护盾"]}
+{"id":"q02","q":"熔核巨像三阶段的熔痕怎么处理？","expect_tools":["search_wiki"],"expect_keywords":["熔痕","爆发","驱散"]}
+{"id":"q03","q":"新手开局第一天的资源怎么分配？","expect_tools":["search_wiki"],"expect_keywords":["主线","星尘","晶石"]}
+{"id":"q04","q":"暴击率堆到多少合适？","expect_tools":["search_wiki"],"expect_keywords":["50%","60%","70%"]}
+{"id":"q05","q":"词条重铸一次要多少星尘？","expect_tools":["search_wiki"],"expect_keywords":["200","星尘","1200"]}
+{"id":"q06","q":"1.3 版本速度词条有什么调整？","expect_tools":["search_wiki"],"expect_keywords":["速度","120","30%"]}
+{"id":"q07","q":"回合制RPG有哪些评分高的游戏？","expect_tools":["get_game_rank"],"expect_keywords":["星轨纪元","像素远征","评分"]}
+{"id":"q08","q":"策略类游戏推荐几个","expect_tools":["get_game_rank"],"expect_keywords":["纸上王国","策略"]}
+{"id":"q09","q":"攻击3000 暴击率45% 暴击伤害150% 期望伤害是多少","expect_tools":["calc_build"],"expect_keywords":["期望","暴击率","建议"]}
+{"id":"q10","q":"我面板攻击 4200 暴击率 70% 暴击伤害 180% 还要堆什么","expect_tools":["calc_build"],"expect_keywords":["暴击伤害","增伤","期望"]}
+{"id":"q11","q":"熔核之心的掉落条件是什么？","expect_tools":["search_wiki"],"expect_keywords":["5 星","通关"]}
+{"id":"q12","q":"模拟作战每天能刷几次？","expect_tools":["search_wiki"],"expect_keywords":["三次","模拟作战"]}
+{"id":"q13","q":"辅助位的词条优先级是什么？","expect_tools":["search_wiki"],"expect_keywords":["速度","效果命中"]}
+{"id":"q14","q":"新手最容易犯的错误有哪些？","expect_tools":["search_wiki"],"expect_keywords":["晶石","星尘","站位"]}
+{"id":"q15","q":"深潜回廊的入场要求是什么？","expect_tools":["search_wiki"],"expect_keywords":["50","指挥等级"]}
+{"id":"q16","q":"推荐几个回合制RPG，并告诉我熔核巨像怎么打","expect_tools":["get_game_rank","search_wiki"],"expect_keywords":["星轨纪元","护盾"]}
