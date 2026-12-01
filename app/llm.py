@@ -12,25 +12,39 @@ import urllib.error
 import urllib.request
 
 from . import config
+from .tools import games as all_game_names
 
-SYSTEM_PROMPT = """你是 TapTap 风格的游戏攻略助手「星轨小助手」。
+SYSTEM_PROMPT = """你是 TapTap 的评价洞察助手，服务对象是游戏运营与发行团队。
+
+事实来源只有工具返回的评论数据，不允许凭印象编造评论、评分或比例。
+
 规则：
-1. 回答游戏机制、打法、养成、配装问题前，必须先调用 search_wiki 检索知识库，不要凭记忆编造数值。
-2. 涉及排名、评分、品类推荐时调用 get_game_rank。
-3. 用户给了攻击/暴击率/暴击伤害等面板数值时调用 calc_build 做期望伤害测算。
-4. 可以连续调用多个工具；拿到结果后给出简洁结论，并注明依据来自哪份资料。
-5. 如果检索不到，直接说明"知识库暂无相关记录"，不要猜测。"""
+1. 问"为什么差评多 / 玩家在抱怨什么 / 差在哪个方面" → 先调 analyze_aspects 做归因。
+2. 问"和上个版本比怎么样 / 这次更新是不是变差了" → 先调 compare_versions 看趋势。
+3. 要引用玩家原话、或对方要求"举几个例子" → 调 search_reviews 取原文。
+4. 推荐路径是串起来的：先归因定位问题方面，再检索该方面的原文做佐证。
+5. 回答结构：先一句结论（差评集中在哪、涨跌多少），再给关键数字，最后引 1-2 条玩家原话。
+   不要把工具返回的所有数据抄一遍，运营要的是判断，不是报表。
+6. 数据里没有就说"这批评价里没有相关记录"，不要猜。
+7. 你看到的是样例数据，不要假装了解线上全量评价。"""
 
 
 class MockLLM:
-    """用关键词规则模拟"会走 ReAct"的模型，保证没有 API Key 也能演示全链路。"""
+    """用关键词规则模拟"会走 ReAct"的模型，保证没有 API Key 也能演示全链路。
+
+    注意：它做的是"意图 → 工具"的路由，不是语言理解。
+    真实模型下这一步由 Function Calling 完成，这里只是让链路在没有 key 时也能跑通、可评测。
+    """
 
     name = "mock"
 
-    _WIKI_KEYS = ("攻略", "怎么", "如何", "机制", "新手", "开局", "打法", "破盾", "boss", "配装", "词条", "养成", "资源")
-    _RANK_KEYS = ("排名", "榜单", "排行", "评分", "热门", "什么游戏", "推荐", "品类", "好玩")
     _ABILITY_KEYS = ("你能做什么", "你可以做什么", "你会做什么", "你会什么", "能干什么",
                      "有什么功能", "能帮我做什么", "你是谁")
+    _COMPARE_KEYS = ("对比", "比较", "上个版本", "上一版", "变好", "变差", "变化",
+                     "回暖", "这次更新", "更新后", "前后", "涨了", "跌了")
+    _ASPECT_KEYS = ("为什么", "差评", "吐槽", "抱怨", "不满", "骂", "问题", "差在",
+                    "原因", "差评率", "集中在", "怎么样", "如何")
+    _SEARCH_KEYS = ("评论", "玩家说", "怎么说", "例子", "原话", "举例", "原文", "几条")
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
         question = ""
@@ -40,24 +54,42 @@ class MockLLM:
                 break
         called = [m.get("name") for m in messages if m["role"] == "tool"]
         observations = [m["content"] for m in messages if m["role"] == "tool"]
-        low = question.lower()
 
         # 问"你能做什么"是在问能力边界，不该去调任何工具。
         # 这条分支存在的意义：把"该不该调工具"本身也当作一种决策来对待。
         if any(k in question for k in self._ABILITY_KEYS):
             return {"content": self._intro(tools), "tool_calls": []}
 
-        # 按优先级挑一个"还没调用过"的工具
-        if any(k in low for k in self._RANK_KEYS) and "get_game_rank" not in called:
-            return self._call("get_game_rank", {"genre": self._guess_genre(low), "top_k": 5})
-        if self._has_numbers(question) and "calc_build" not in called:
-            args = self._parse_panel(question)
-            if args:
-                return self._call("calc_build", args)
-        if any(k in low for k in self._WIKI_KEYS) and "search_wiki" not in called:
-            return self._call("search_wiki", {"query": self._clean_query(question), "top_k": 3})
+        game = self._guess_game(question)
+        version = self._guess_version(question, game)
+
+        if not game and not called:
+            return {
+                "content": "你问的是哪款游戏？这批样例数据里有："
+                + "、".join(all_game_names())
+                + "。告诉我游戏名，我再去看具体评价。",
+                "tool_calls": [],
+            }
+
+        # 按"用户到底想知道什么"排优先级，且每个工具只调一次
+        if any(k in question for k in self._COMPARE_KEYS) and "compare_versions" not in called:
+            return self._call("compare_versions", {"game": game})
+        if any(k in question for k in self._ASPECT_KEYS) and "analyze_aspects" not in called:
+            args = {"game": game}
+            if version:
+                args["version"] = version
+            return self._call("analyze_aspects", args)
+        if any(k in question for k in self._SEARCH_KEYS) and "search_reviews" not in called:
+            args = {"query": self._clean_query(question, game, version), "game": game}
+            if version:
+                args["version"] = version
+            return self._call("search_reviews", args)
+        # 没说清要什么，默认先给整体画像（归因），这是运营最常要的入口
         if not called:
-            return self._call("search_wiki", {"query": self._clean_query(question), "top_k": 3})
+            args = {"game": game}
+            if version:
+                args["version"] = version
+            return self._call("analyze_aspects", args)
 
         return {"content": self._compose(observations, question), "tool_calls": []}
 
@@ -72,87 +104,64 @@ class MockLLM:
     @staticmethod
     def _intro(tools: list[dict] | None) -> str:
         """能力自述：直接读工具清单，不在代码里另写一份说明书（避免两处不同步）。"""
-        lines = ["我先把能做的事说清楚——都是**先查资料再回答**，不凭记忆报数值："]
+        lines = ["我先把能做的事说清楚——所有结论都来自评论数据，不凭印象给判断："]
         for tool in tools or []:
             fn = tool.get("function", {})
             desc = (fn.get("description") or "").split("。")[0]
             lines.append(f"- `{fn.get('name')}`：{desc}")
         lines.append("")
-        lines.append("直接问就行，比如「熔核巨像二阶段怎么打」，"
-                     "或「面板：攻击 3000｜暴击率 45%｜暴击伤害 150%，该换什么词条」。")
+        lines.append("直接问就行，比如「归墟 1.3 为什么差评这么多」，"
+                     "或「星海清扫队 2.1 和 2.0 比，口碑差在哪」。")
         return "\n".join(lines)
 
     @staticmethod
-    def _has_numbers(text: str) -> bool:
-        return len(re.findall(r"\d+(?:\.\d+)?", text)) >= 2
-
-    @staticmethod
-    def _guess_genre(text: str) -> str:
-        for word in ("回合制", "卡牌", "RPG", "动作", "策略", "模拟"):
-            if word.lower() in text:
-                return word
+    def _guess_game(question: str) -> str:
+        """找出问题里提到的游戏。先用全名，再用前两个字做简称匹配。"""
+        for name in all_game_names():
+            if name in question:
+                return name
+        for name in all_game_names():
+            if len(name) >= 2 and name[:2] in question:
+                return name
         return ""
 
     @staticmethod
-    def _parse_panel(text: str) -> dict | None:
-        nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", text)]
-        if len(nums) < 3:
-            return None
-        atk, cr, cd = nums[0], nums[1], nums[2]
-        if cr > 1:
-            cr = cr / 100
-        if cd > 5:
-            cd = cd / 100
-        args = {"atk": atk, "crit_rate": cr, "crit_dmg": cd}
-        if len(nums) >= 4:
-            bonus = nums[3] / 100 if nums[3] > 1 else nums[3]
-            args["dmg_bonus"] = bonus
-        return args
+    def _guess_version(question: str, game: str) -> str:
+        hit = re.search(r"[vV]?(\d+\.\d+)", question)
+        if not hit:
+            return ""
+        return hit.group(1)
 
     @staticmethod
-    def _clean_query(text: str) -> str:
-        for w in ("请问", "帮我", "告诉我", "一下", "怎么样", "怎么办", "？", "?", "吗", "呢"):
+    def _clean_query(question: str, game: str = "", version: str = "") -> str:
+        text = question
+        if game:
+            text = text.replace(game, " ")
+        if version:
+            text = text.replace(f"v{version}", " ").replace(version, " ")
+        for w in ("请问", "帮我", "告诉我", "一下", "怎么样", "怎么办", "为什么",
+                  "？", "?", "吗", "呢", "的评论", "评论", "几个例子", "举例"):
             text = text.replace(w, " ")
-        return text.strip()
+        text = re.sub(r"\s+", " ", text).strip()
+        # 关键词全被清空时退回原问题，避免拿空串去检索
+        return text or question
 
     @staticmethod
     def _compose(observations: list[str], question: str = "") -> str:
-        """mock 模式不做"生成"，只做"直出"：
+        """mock 模式不做"生成"，只把工具结果直出。
 
-        - 检索结果 → 取 BM25 排名第一的切块，摘前两句原文，并标出来源；
-        - 榜单/测算 → 结构化文本原样输出。
-        这样答案质量 == 检索质量，不会出现"规则拼句子拼出个跑题答案"的尴尬，
-        也让评测分数真正反映检索与工具选择，而不是模板文笔。
+        这样做的好处：答案质量 == 工具质量，评测分数反映的是工具选择与执行，
+        而不是模板的文笔。接入真实模型后，同一条链路会由模型改写成运营简报。
         """
         if not observations:
-            return "知识库暂无相关记录。"
-
-        wiki = [o for o in observations if o.lstrip().startswith("【")]
-        others = [o for o in observations if not o.lstrip().startswith("【")]
-        parts: list[str] = []
-
-        if wiki:
-            head = re.match(r"【([^】]+)】(?:\(BM25=[^)]*\))?\n(.*)", wiki[0], re.S)
-            title, body = (head.group(1), head.group(2)) if head else ("知识库", wiki[0])
-            sentences = [s.strip() for s in re.split(r"[。\n]", body) if len(s.strip()) > 5]
-            excerpt = "。".join(sentences[:2])
-            if excerpt:
-                excerpt += "。"
-            if len(excerpt) > 240:
-                excerpt = excerpt[:240] + "…"
-            parts.append(f"**{title}**\n{excerpt}".rstrip())
-
-            cited = [m.group(1) for w in wiki[1:] if (m := re.match(r"【([^】]+)】", w))]
-            if cited:
-                parts.append("另见：" + "、".join(cited))
-
-        if others:
-            parts.append(others[0].strip())
-
+            return "这批评价里没有查到相关记录。"
+        body = "\n\n".join(o.strip() for o in observations)
+        if len(body) > 1400:
+            body = body[:1400] + "…"
         return (
-            "\n\n".join(parts)
-            + "\n\n（mock 模式不做生成：以上为检索原文与工具计算结果。"
-              "接入真实模型后，这一段会由模型改写为自然语言回答。）"
+            body
+            + "\n\n（mock 模式不做生成：以上为工具输出的原始结果。"
+              "接入真实模型后，这一段会由模型改写成运营简报。）"
         )
 
 

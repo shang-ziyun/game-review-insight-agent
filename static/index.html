@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>星轨小助手 · 游戏攻略 Agent</title>
+<title>玩家评价洞察 Agent · 差评归因与版本对比</title>
 <link rel="stylesheet" href="/static/styles.css" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>✦</text></svg>" />
 </head>
@@ -20,8 +20,8 @@
         </svg>
       </div>
       <div class="brand-text">
-        <h1>星轨小助手</h1>
-        <p>ReAct Agent · v1.1</p>
+        <h1>评价洞察助手</h1>
+        <p>ReAct Agent · 本地版</p>
       </div>
     </div>
 
@@ -44,7 +44,7 @@
       <dl class="meter">
         <dt>已记住轮次</dt><dd id="mTurns">0</dd>
         <dt>窗口截断</dt><dd id="mTrunc">0</dd>
-        <dt>知识库切块</dt><dd id="mChunks">—</dd>
+        <dt>评论条数</dt><dd id="mChunks">—</dd>
         <dt>推理上限</dt><dd id="mSteps">—</dd>
       </dl>
     </div>
@@ -78,8 +78,8 @@
       <div class="thread" id="thread">
         <section class="hero" id="hero">
           <span class="hero-badge">✦ Function Calling · ReAct · BM25 检索 · 会话记忆</span>
-          <h3>问点什么，我会<em>先查资料再回答</em></h3>
-          <p>左侧的每一次工具调用都会被实时记录下来。你能看到模型在"想什么、调什么、拿到什么"，而不是只拿到一段凭空生成的文字。</p>
+          <h3>问一句话，我会<em>先查评论再给结论</em></h3>
+          <p>比如问「归墟 1.3 为什么差评这么多」，我会先检索玩家原话，再按 8 个维度统计差评集中度，需要时对比更新前后两个时间窗。每个决策、参数和耗时都记在左侧，答错了能看出是哪一层出的问题。</p>
           <div class="suggest" id="suggest"></div>
         </section>
       </div>
@@ -88,7 +88,7 @@
     <div class="composer-wrap">
       <div class="composer">
         <div class="composer-row">
-          <textarea id="q" rows="1" placeholder="例如：熔核巨像二阶段怎么打？"></textarea>
+          <textarea id="q" rows="1" placeholder="例如：归墟 1.3 为什么差评这么多？"></textarea>
           <button class="send" id="send" aria-label="发送">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
@@ -96,7 +96,7 @@
         <div class="composer-foot">
           <span class="kbd">Enter</span> 发送
           <span class="kbd">Shift</span>+<span class="kbd">Enter</span> 换行
-          <span class="right" id="footNote">演示数据为虚构游戏《星轨纪元》</span>
+          <span class="right" id="footNote">样例数据：3 款虚构游戏 × 2 个版本，共 360 条</span>
         </div>
       </div>
     </div>

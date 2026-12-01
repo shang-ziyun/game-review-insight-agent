@@ -1,16 +1,16 @@
-{"id":"q01","q":"熔核巨像的护盾怎么破？","expect_tools":["search_wiki"],"expect_keywords":["破盾","护盾"]}
-{"id":"q02","q":"熔核巨像三阶段的熔痕怎么处理？","expect_tools":["search_wiki"],"expect_keywords":["熔痕","爆发","驱散"]}
-{"id":"q03","q":"新手开局第一天的资源怎么分配？","expect_tools":["search_wiki"],"expect_keywords":["主线","星尘","晶石"]}
-{"id":"q04","q":"暴击率堆到多少合适？","expect_tools":["search_wiki"],"expect_keywords":["50%","60%","70%"]}
-{"id":"q05","q":"词条重铸一次要多少星尘？","expect_tools":["search_wiki"],"expect_keywords":["200","星尘","1200"]}
-{"id":"q06","q":"1.3 版本速度词条有什么调整？","expect_tools":["search_wiki"],"expect_keywords":["速度","120","30%"]}
-{"id":"q07","q":"回合制RPG有哪些评分高的游戏？","expect_tools":["get_game_rank"],"expect_keywords":["星轨纪元","像素远征","评分"]}
-{"id":"q08","q":"策略类游戏推荐几个","expect_tools":["get_game_rank"],"expect_keywords":["纸上王国","策略"]}
-{"id":"q09","q":"攻击3000 暴击率45% 暴击伤害150% 期望伤害是多少","expect_tools":["calc_build"],"expect_keywords":["期望","暴击率","建议"]}
-{"id":"q10","q":"我面板攻击 4200 暴击率 70% 暴击伤害 180% 还要堆什么","expect_tools":["calc_build"],"expect_keywords":["暴击伤害","增伤","期望"]}
-{"id":"q11","q":"熔核之心的掉落条件是什么？","expect_tools":["search_wiki"],"expect_keywords":["5 星","通关"]}
-{"id":"q12","q":"模拟作战每天能刷几次？","expect_tools":["search_wiki"],"expect_keywords":["三次","模拟作战"]}
-{"id":"q13","q":"辅助位的词条优先级是什么？","expect_tools":["search_wiki"],"expect_keywords":["速度","效果命中"]}
-{"id":"q14","q":"新手最容易犯的错误有哪些？","expect_tools":["search_wiki"],"expect_keywords":["晶石","星尘","站位"]}
-{"id":"q15","q":"深潜回廊的入场要求是什么？","expect_tools":["search_wiki"],"expect_keywords":["50","指挥等级"]}
-{"id":"q16","q":"推荐几个回合制RPG，并告诉我熔核巨像怎么打","expect_tools":["get_game_rank","search_wiki"],"expect_keywords":["星轨纪元","护盾"]}
+{"id":"q01","q":"归墟 1.2 和 1.3 比，口碑是变差了还是变好了","expect_tools":["compare_versions"],"expect_keywords":["5.62","差评率"]}
+{"id":"q02","q":"星海清扫队 2.0 到 2.1 更新后有什么变化","expect_tools":["compare_versions"],"expect_keywords":["4.98","付费"]}
+{"id":"q03","q":"长夜将至 1.1 相比 1.0 是不是变好了","expect_tools":["compare_versions"],"expect_keywords":["7.58","BUG稳定性"]}
+{"id":"q04","q":"归墟这次更新后和上个版本比，差评涨了多少","expect_tools":["compare_versions","analyze_aspects"],"expect_keywords":["35%","性能"]}
+{"id":"q05","q":"星海清扫队 2.1 和 2.0 对比，差评集中在哪","expect_tools":["compare_versions","analyze_aspects"],"expect_keywords":["48%","付费"]}
+{"id":"q06","q":"归墟 1.3 为什么差评这么多","expect_tools":["analyze_aspects"],"expect_keywords":["性能","50%"]}
+{"id":"q07","q":"星海清扫队 2.1 玩家在抱怨什么","expect_tools":["analyze_aspects"],"expect_keywords":["付费","60%"]}
+{"id":"q08","q":"长夜将至 1.0 差评主要集中在哪个方面","expect_tools":["analyze_aspects"],"expect_keywords":["BUG稳定性","32%"]}
+{"id":"q09","q":"归墟 1.3 的问题出在哪","expect_tools":["analyze_aspects"],"expect_keywords":["性能","数值平衡"]}
+{"id":"q10","q":"星海清扫队 2.1 差评原因是什么","expect_tools":["analyze_aspects"],"expect_keywords":["付费","玩法手感"]}
+{"id":"q11","q":"归墟 1.3 里提到掉帧发烫的评论，举几个例子","expect_tools":["search_reviews"],"expect_keywords":["命中","掉帧"]}
+{"id":"q12","q":"长夜将至 1.1 里提到掉线的评论，说几条原话","expect_tools":["search_reviews"],"expect_keywords":["命中","掉线"]}
+{"id":"q13","q":"归墟 1.3 为什么差评多，给我看几条玩家评论","expect_tools":["analyze_aspects","search_reviews"],"expect_keywords":["性能","命中"]}
+{"id":"q14","q":"星海清扫队 2.1 玩家在抱怨什么，举几个例子","expect_tools":["analyze_aspects","search_reviews"],"expect_keywords":["付费","命中"]}
+{"id":"q15","q":"你能做什么","expect_tools":[],"expect_keywords":["search_reviews","analyze_aspects"]}
+{"id":"q16","q":"这个工具有什么功能","expect_tools":[],"expect_keywords":["compare_versions","检索"]}

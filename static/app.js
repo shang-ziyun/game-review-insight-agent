@@ -325,7 +325,7 @@
       $('dot').classList.add('live');
       $('statusText').textContent = d.provider === 'mock' ? 'mock 模式（未接模型）' : '已连接';
       $('statusSub').textContent = `模型 ${d.model} · 最多 ${d.max_steps} 步推理`;
-      $('mChunks').textContent = d.chunks;
+      $('mChunks').textContent = d.reviews;
       $('mSteps').textContent = d.max_steps + ' 步';
       renderTools(d.tools || []);
       if (d.provider === 'mock') {
@@ -342,9 +342,10 @@
   /* ---------------- 交互绑定 ---------------- */
 
   const SUGGESTIONS = [
-    { tag: 'BOSS 机制', q: '熔核巨像二阶段怎么打？' },
-    { tag: '数值测算', q: '攻击 3000 暴击率 45% 暴击伤害 150%，期望伤害多少？' },
-    { tag: '榜单查询', q: '回合制 RPG 有哪些评分高的？' },
+    { tag: '差评归因', q: '归墟 1.3 为什么差评这么多？' },
+    { tag: '版本对比', q: '星海清扫队 2.1 和 2.0 对比，差评涨了多少？' },
+    { tag: '玩家原话', q: '归墟 1.3 里提到掉帧发烫的评论，举几个例子' },
+    { tag: '能力自述', q: '你能做什么？' },
   ];
 
   function renderSuggest() {

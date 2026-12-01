@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 from app import config  # noqa: E402
 from app.agent import run  # noqa: E402
 from app.memory import memory  # noqa: E402
-from app.tools import TOOLS, get_index  # noqa: E402
+from app.tools import TOOLS, all_reviews  # noqa: E402
 
 STATIC = ROOT / "static"
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -80,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
                 "model": config.MODEL if config.PROVIDER != "mock" else "mock(规则模拟)",
                 "max_steps": config.MAX_STEPS,
                 "max_history_turns": config.MAX_HISTORY_TURNS,
-                "chunks": len(get_index().docs),
+                "reviews": len(all_reviews()),
                 "tools": TOOL_META,
             })
         elif path.startswith("/api/memory/"):
