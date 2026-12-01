@@ -16,7 +16,7 @@ from .agent import run
 from .memory import memory
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-app = FastAPI(title="Tap 游戏攻略 Agent", version="1.0.0")
+app = FastAPI(title="玩家评价洞察 Agent", version="1.0.0")
 
 
 class ChatIn(BaseModel):

@@ -126,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     port = int((sys.argv[1] if len(sys.argv) > 1 else 8000))
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"星轨小助手已启动：http://127.0.0.1:{port}  （provider={config.PROVIDER}）")
+    print(f"玩家评价洞察 Agent 已启动：http://127.0.0.1:{port}  （provider={config.PROVIDER}）")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
