@@ -58,6 +58,23 @@
 
 三条版本曲线是刻意设计的：归墟 1.2→1.3 性能与数值恶化（均分 7.28→5.62），星海清扫队 2.0→2.1 付费争议（7.68→4.98），长夜将至 1.0→1.1 修复回温（5.63→7.58）。
 
+### 接真实数据集
+
+外部数据集（Steam、TapTap、HuggingFace 上的评论语料）字段名和分制都不一样，中间需要一层映射。`scripts/import_reviews.py` 负责这件事：
+
+```bash
+python scripts/import_reviews.py --input steam_reviews.csv --game 归墟 --out data/reviews.json
+python scripts/import_reviews.py --input x.jsonl --split-date 2026-09-01
+```
+
+它处理三件麻烦事：
+
+1. **字段名对齐** —— 按别名表自动找列（`review_text` / `content` / `body` 都认成正文），找不到用 `--map text=review_text` 手动指定；
+2. **分制归一化** —— 自动识别布尔推荐（0/1）、5 星制、10 分制，统一折到内部 1-10 分（差评阈值 4.0、好评阈值 7.0）；
+3. **版本切分** —— 真实评论基本没有 `version` 字段，用 `--split-date` 按发布日期切成 `before` / `after`，版本对比照常工作。
+
+两个前提要说清楚：**归因词典目前是中文关键词**，纯英文语料会归不出维度（实测返回空），得先补英文同义词或改 embedding 分类；另外**每个版本至少 30–50 条**才有统计意义，样本太少的百分比是噪声。
+
 ## 为什么不是又一个「调 API 的聊天框」
 
 普通 LLM 应用是「一问一答」，三层混在一起，答错了也不知道错在哪。这里把职责切开：
