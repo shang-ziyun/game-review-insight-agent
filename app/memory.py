@@ -8,7 +8,7 @@ import re
 
 from . import config
 
-PRONOUNS = ("它", "他", "这个", "那个", "上面", "刚才", "继续", "还有呢", "那")
+PRONOUNS = ("它", "他", "这个", "那个", "上面", "刚才", "继续", "还有呢")
 
 
 class SessionMemory:
@@ -28,7 +28,12 @@ class SessionMemory:
         return messages
 
     def enrich(self, session_id: str, question: str) -> str:
-        """短问题 + 指代词 → 把上一轮问题补进去，缓解"它指谁"的丢参。"""
+        """短问题 + 指代词 → 把上一轮问题补进去，缓解"它指谁"的丢参。
+
+        注意：裸"那"不算指代词。"那你可以做什么""那我该选哪个"里的"那"只是句首语气词，
+        若也算指代，就会把上一轮的问题（甚至上一轮面板里的数字）拼进来，
+        导致下一轮误判成"数值测算"，调错工具。所以只认真正的指代对象。
+        """
         state = self._get(session_id)
         if not state["turns"]:
             return question

@@ -29,6 +29,8 @@ class MockLLM:
 
     _WIKI_KEYS = ("攻略", "怎么", "如何", "机制", "新手", "开局", "打法", "破盾", "boss", "配装", "词条", "养成", "资源")
     _RANK_KEYS = ("排名", "榜单", "排行", "评分", "热门", "什么游戏", "推荐", "品类", "好玩")
+    _ABILITY_KEYS = ("你能做什么", "你可以做什么", "你会做什么", "你会什么", "能干什么",
+                     "有什么功能", "能帮我做什么", "你是谁")
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
         question = ""
@@ -39,6 +41,11 @@ class MockLLM:
         called = [m.get("name") for m in messages if m["role"] == "tool"]
         observations = [m["content"] for m in messages if m["role"] == "tool"]
         low = question.lower()
+
+        # 问"你能做什么"是在问能力边界，不该去调任何工具。
+        # 这条分支存在的意义：把"该不该调工具"本身也当作一种决策来对待。
+        if any(k in question for k in self._ABILITY_KEYS):
+            return {"content": self._intro(tools), "tool_calls": []}
 
         # 按优先级挑一个"还没调用过"的工具
         if any(k in low for k in self._RANK_KEYS) and "get_game_rank" not in called:
@@ -61,6 +68,19 @@ class MockLLM:
             "content": None,
             "tool_calls": [{"id": f"mock-{name}", "name": name, "arguments": arguments}],
         }
+
+    @staticmethod
+    def _intro(tools: list[dict] | None) -> str:
+        """能力自述：直接读工具清单，不在代码里另写一份说明书（避免两处不同步）。"""
+        lines = ["我先把能做的事说清楚——都是**先查资料再回答**，不凭记忆报数值："]
+        for tool in tools or []:
+            fn = tool.get("function", {})
+            desc = (fn.get("description") or "").split("。")[0]
+            lines.append(f"- `{fn.get('name')}`：{desc}")
+        lines.append("")
+        lines.append("直接问就行，比如「熔核巨像二阶段怎么打」，"
+                     "或「面板：攻击 3000｜暴击率 45%｜暴击伤害 150%，该换什么词条」。")
+        return "\n".join(lines)
 
     @staticmethod
     def _has_numbers(text: str) -> bool:
