@@ -106,6 +106,21 @@ uvicorn app.main:app --reload
 | `get_game_rank` | `genre`, `top_k` | 按品类/评分查榜单 |
 | `calc_build` | `atk`, `crit_rate`, `crit_dmg`, `dmg_bonus` | 期望伤害测算 + 词条取舍建议 |
 
+## 测试
+
+```bash
+python -m tests            # 24 个用例，零依赖，0.1s 跑完
+```
+
+| 覆盖 | 用例数 | 断言的关键行为 |
+| --- | --- | --- |
+| 分词与 BM25 | 7 | 中文 bigram、英文整词、top_k 生效、分数降序、无匹配返回空 |
+| 会话记忆 | 5 | 轮次窗口截断并计数、指代补全上下文、完整问题不污染、提示可剥离 |
+| 工具层 | 8 | 期望伤害公式（3000/45%/150% → 5025）、暴击率夹紧到 100%、增伤参与计算、未知工具不抛异常 |
+| Agent 主循环 | 4 | 攻略问题先检索后回答、数值问题走 `calc_build`、模型异常降级为 `error` 事件而非崩溃、记忆写入下一轮 |
+
+> 测试与 CI 的意义在这儿：`app/` 里任何一处改动把上面这些行为改坏，`python -m tests` 会立刻红。
+
 ## 评测
 
 ```bash
@@ -146,6 +161,7 @@ data/wiki/    攻略知识库（Markdown，按二级标题切块）
 data/games.json
 static/       单页前端（index.html / styles.css / app.js，无构建）
 eval/         评测用例与脚本
+tests/        单元测试（unittest，零依赖）
 docs/         截图
 ```
 
