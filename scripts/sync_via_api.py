@@ -58,6 +58,10 @@ def main():
 
     tree_entries = []
     for rel in files:
+        if not (ROOT / rel).exists():
+            tree_entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": None})
+            print(f"  delete          {rel}")
+            continue
         raw = (ROOT / rel).read_bytes()
         blob = call("POST", f"{API}/git/blobs", {
             "content": base64.b64encode(raw).decode(),
