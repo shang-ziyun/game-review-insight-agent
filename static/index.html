@@ -44,6 +44,24 @@
       <button class="ghost-btn upload-btn" id="uploadBtn" type="button"><span class="plus">＋</span>导入评论数据集</button>
       <input type="file" id="fileInput" accept=".xlsx,.xlsm,.csv,.jsonl,.json" hidden />
       <div class="corpus-hint">支持 .xlsx / .csv / .jsonl<br />同名游戏的旧数据会被替换</div>
+      <div class="import-options" id="importOptions" hidden>
+        <div id="importFileName"></div>
+        <label>评分分制<select id="importScale"><option value="auto">自动识别（请核对）</option><option value="10">10 分制</option><option value="5">5 星制</option><option value="bool">推荐 / 不推荐（0/1）</option></select></label>
+        <label>游戏名（文件缺此列时使用）<input id="importGame" placeholder="如：归墟" /></label>
+        <label>更新切分日期（无版本时可选）<input id="importSplit" type="date" /></label>
+        <label>自定义列名（可留空）</label>
+        <div class="import-mapping">
+          <label>正文<input id="mapText" placeholder="自动识别" /></label>
+          <label>评分<input id="mapScore" placeholder="自动识别" /></label>
+          <label>日期<input id="mapDate" placeholder="自动识别" /></label>
+          <label>游戏<input id="mapGame" placeholder="自动识别" /></label>
+          <label>版本<input id="mapVersion" placeholder="自动识别" /></label>
+          <label>点赞<input id="mapLikes" placeholder="自动识别" /></label>
+        </div>
+        <button class="ghost-btn upload-btn" id="previewImport" type="button">预览导入结果</button>
+        <button class="ghost-btn upload-btn" id="confirmImport" type="button" hidden>确认写入并替换列出的游戏</button>
+        <button class="ghost-btn" id="cancelImport" type="button">取消</button>
+      </div>
       <div class="corpus-result" id="uploadResult"></div>
     </div>
 

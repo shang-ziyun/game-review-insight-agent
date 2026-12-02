@@ -16,7 +16,7 @@ import json
 import pathlib
 import re
 import sys
-import time
+import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -27,7 +27,7 @@ if str(ROOT) not in sys.path:
 from app import config  # noqa: E402
 from app.agent import run  # noqa: E402
 from app.memory import memory  # noqa: E402
-from app.tools import TOOLS, all_reviews, games, reload_reviews  # noqa: E402
+from app.tools import TOOLS, all_reviews, games, reload_reviews, DATA_LOCK  # noqa: E402
 
 STATIC = ROOT / "static"
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -46,6 +46,7 @@ TOOL_META = [
 
 
 _IMPORTER = None
+_IMPORT_LOCK = DATA_LOCK
 
 
 def _importer():
@@ -74,6 +75,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if status >= 400:
+            self.send_header('Connection', 'close')
+            self.close_connection = True
         self.end_headers()
         self.wfile.write(body)
 
@@ -106,7 +110,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/api/memory/"):
             self._json(memory.stats(path.rsplit("/", 1)[-1]))
         elif path.startswith("/static/"):
-            self._file(STATIC / path[len("/static/"):])
+            target = (STATIC / path[len("/static/"):]).resolve()
+            if not target.is_relative_to(STATIC.resolve()):
+                self._json({"error": "not found"}, 404)
+                return
+            self._file(target)
         else:
             self._json({"error": "not found"}, 404)
 
@@ -116,7 +124,27 @@ class Handler(BaseHTTPRequestHandler):
         请求体是文件原始字节，文件名放在 ?name= 里——这样就不用解析 multipart，
         标准库也够用。缺游戏名列时用文件名兜底（"鸣潮_评论导出.xlsx" → 鸣潮）。
         """
-        name = (parse_qs(urlsplit(self.path).query).get("name") or ["upload.dat"])[0]
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._json({"ok": False, "error": "无效的文件长度"}, 400)
+            return
+        if length <= 0:
+            self._json({"ok": False, "error": "文件为空"}, 400)
+            return
+        if length > 30 * 1024 * 1024:
+            self._json({"ok": False, "error": "文件超过 30MB，请先裁剪或拆分"}, 413)
+            return
+        # 读取有界请求体后再返回配置错误，避免 Windows 在未读完数据时关闭连接导致 RST。
+        raw = self.rfile.read(length)
+        params = parse_qs(urlsplit(self.path).query)
+        def param(key, default=''):
+            return (params.get(key) or [default])[0]
+        name = param('name', 'upload.dat')
+        preview = param('preview') == '1'
+        if not preview and not param('dataset_digest'):
+            self._json({"ok": False, "error": "请先预览，再确认写入。"}, 400)
+            return
         suffix = pathlib.Path(name).suffix.lower()
         if suffix == ".xls":
             self._json({"ok": False, "error": "不支持旧版 .xls，请另存为 .xlsx 或导出 CSV"}, 400)
@@ -125,35 +153,38 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "error": f"不支持的格式 {suffix or '（无扩展名）'}"}, 400)
             return
 
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0:
-            self._json({"ok": False, "error": "文件为空"}, 400)
-            return
-        if length > 30 * 1024 * 1024:
-            self._json({"ok": False, "error": "文件超过 30MB，请先裁剪或拆分"}, 413)
-            return
-        raw = self.rfile.read(length)
-
         tmpdir = ROOT / "data" / "_uploads"
         tmpdir.mkdir(parents=True, exist_ok=True)
-        tmp = tmpdir / f"upload_{int(time.time())}{suffix}"
-        tmp.write_bytes(raw)
+        with tempfile.NamedTemporaryFile(dir=tmpdir, suffix=suffix, delete=False) as tmpfile:
+            tmpfile.write(raw)
+            tmp = pathlib.Path(tmpfile.name)
 
         stem = pathlib.Path(name).stem
         game_hint = re.split(r"[_\-\s.]+", stem)[0] or "导入数据"
         try:
-            payload = _importer().import_file(
-                tmp, out_path=ROOT / "data" / "reviews.json", merge=True, game_override=game_hint,
-            )
+            overrides = json.loads(param('mapping', '{}'))
+            if not isinstance(overrides, dict):
+                raise ValueError('字段映射必须是对象')
+            with _IMPORT_LOCK:
+                payload = _importer().import_file(
+                    tmp, out_path=ROOT / "data" / "reviews.json", merge=True,
+                    game_override=param('game', game_hint), split_date=param('split_date'),
+                    score_scale=param('score_scale', 'auto'), overrides=overrides,
+                    dry_run=preview,
+                    expected_digest=None if preview else param('dataset_digest'),
+                )
+                if payload.get("ok") and not preview:
+                    payload["reviews"] = reload_reviews()
+        except (ValueError, UnicodeError) as exc:
+            self._json({"ok": False, "error": f"导入数据无效：{exc}"}, 400)
+            return
         except Exception as exc:
             self._json({"ok": False, "error": f"导入异常：{exc}"}, 500)
             return
         finally:
             tmp.unlink(missing_ok=True)
 
-        if payload.get("ok"):
-            payload["reviews"] = reload_reviews()
-        self._json(payload, 200 if payload.get("ok") else 400)
+        self._json(payload, 200 if payload.get("ok") else (409 if payload.get('conflict') else 400))
 
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
@@ -163,17 +194,27 @@ class Handler(BaseHTTPRequestHandler):
         if path != "/api/chat":
             self._json({"error": "not found"}, 404)
             return
-        length = int(self.headers.get("Content-Length") or 0)
         try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 < length <= 65536:
+                self._json({"error": "请求体须为 1–65536 字节"}, 400)
+                return
             payload = json.loads(self.rfile.read(length) or b"{}")
-        except json.JSONDecodeError:
+        except (ValueError, UnicodeError):
             self._json({"error": "invalid json"}, 400)
             return
-        question = (payload.get("question") or "").strip()
+        if not isinstance(payload, dict) or not isinstance(payload.get('question'), str):
+            self._json({"error": "question 必须是字符串"}, 400)
+            return
+        question = payload['question'].strip()
         if not question:
             self._json({"error": "question 不能为空"}, 400)
             return
-        session_id = payload.get("session_id") or "default"
+        session_id = payload.get("session_id", "default")
+        if not isinstance(session_id, str) or len(session_id) > 128:
+            self._json({"error": "session_id 必须是最多 128 字符的字符串"}, 400)
+            return
+        session_id = session_id or 'default'
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")

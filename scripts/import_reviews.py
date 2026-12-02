@@ -17,11 +17,16 @@ compare_versions 就能正常工作；只有一个版本时归因照跑，对比
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import hashlib
+import math
+import os
 import csv
 import json
 import pathlib
 import re
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -54,7 +59,8 @@ def pick(row: dict, field: str, overrides: dict[str, str]) -> str:
     """按别名表在原始行里找该字段，支持 --map 手动指定列名。"""
     if field in overrides:
         key = overrides[field]
-        return str(row.get(key, "") or "").strip()
+        value = row.get(key, "")
+        return "" if value is None else str(value).strip()
     lower = {str(k).strip().lower(): v for k, v in row.items()}
     # 先精确匹配，再退到"列名里包含别名"（中文表头常带后缀：游戏名称 / 评论内容 / 发布时间）
     for exact in (True, False):
@@ -64,12 +70,12 @@ def pick(row: dict, field: str, overrides: dict[str, str]) -> str:
                     hit = key == cand
                 else:
                     hit = cand in key and key not in _RESERVED
-                if hit and str(value).strip():
+                if hit and value is not None and str(value).strip():
                     return str(value).strip()
     return ""
 
 
-def parse_date(raw: str) -> str:
+def _parse_date(raw: str) -> str:
     """把各种时间写法统一成 YYYY-MM-DD，解析失败返回空串（该条会被丢弃）。"""
     s = (raw or "").strip()
     if not s:
@@ -101,6 +107,21 @@ def parse_date(raw: str) -> str:
     return ""
 
 
+def parse_date(raw: str) -> str:
+    """仅返回真实有效的日期；未知日期保留为空，不捏造 1970-01-01。"""
+    try:
+        value = _parse_date(raw)
+        return dt.date.fromisoformat(value).isoformat() if value else ""
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
+def score_value(raw: str) -> float:
+    aliases = {"true": 1.0, "false": 0.0, "推荐": 1.0, "不推荐": 0.0}
+    value = aliases.get(raw.lower())
+    return float(raw) if value is None else value
+
+
 def detect_scale(values: list[float]) -> str:
     """判断原始评分是哪种分制：bool（0/1 推荐）/ 5 星 / 10 分。"""
     if not values:
@@ -115,6 +136,12 @@ def detect_scale(values: list[float]) -> str:
 
 def normalize_score(raw: float, scale: str) -> float:
     """统一到项目内部 1-10 分制（NEGATIVE_MAX=4.0，POSITIVE_MIN=7.0）。"""
+    if not math.isfinite(raw):
+        raise ValueError("评分必须是有限数值")
+    ceiling = {"bool": 1, "5": 5, "10": 10}[scale]
+    floor = 0 if scale == "bool" else 1
+    if not floor <= raw <= ceiling or (scale == "bool" and raw not in (0, 1)):
+        raise ValueError(f"评分不在 {scale} 分制范围内")
     if scale == "bool":
         return 8.0 if raw >= 1 else 3.0      # 推荐/不推荐 → 好/差评区间
     if scale == "5":
@@ -141,6 +168,8 @@ def read_xlsx(path: pathlib.Path) -> list[dict]:
     （共享字符串表）和第一张工作表就能还原成二维表。
     """
     with zipfile.ZipFile(path) as z:
+        if sum(info.file_size for info in z.infolist()) > 100 * 1024 * 1024:
+            raise ValueError("Excel 解压后超过 100MB，请拆分文件")
         names = set(z.namelist())
         shared: list[str] = []
         if "xl/sharedStrings.xml" in names:
@@ -151,7 +180,7 @@ def read_xlsx(path: pathlib.Path) -> list[dict]:
         if sheet not in names:
             cands = sorted(n for n in names if n.startswith("xl/worksheets/sheet"))
             if not cands:
-                raise SystemExit(f"{path.name} 里没找到工作表")
+                raise ValueError(f"{path.name} 里没找到工作表")
             sheet = cands[0]
         root = ET.fromstring(z.read(sheet))
 
@@ -188,7 +217,7 @@ def load_rows(path: pathlib.Path) -> list[dict]:
     if suffix in (".xlsx", ".xlsm"):
         return read_xlsx(path)
     if suffix == ".xls":
-        raise SystemExit("不支持旧版 .xls：请在 Excel / WPS 里「另存为」.xlsx，或导出 CSV UTF-8")
+        raise ValueError("不支持旧版 .xls：请另存为 .xlsx 或 CSV UTF-8")
     if suffix == ".csv":
         with path.open(encoding="utf-8-sig", newline="") as f:
             return list(csv.DictReader(f))
@@ -206,20 +235,33 @@ def load_rows(path: pathlib.Path) -> list[dict]:
 
 def convert(src: pathlib.Path, game_override: str = "", split_date: str = "",
             version_override: str = "", overrides: dict[str, str] | None = None,
-            limit: int = 0) -> tuple[list[dict], str, dict]:
+            limit: int = 0, score_scale: str = "auto") -> tuple[list[dict], str, dict]:
     """把文件里的行转成内部 8 字段记录。返回 (记录, 分制, 丢弃统计)。"""
     overrides = overrides or {}
     rows = load_rows(src)
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("数据必须是评论对象列表")
+    if score_scale not in ("auto", "bool", "5", "10"):
+        raise ValueError("分制必须为 auto/bool/5/10")
+    if split_date and parse_date(split_date) != split_date:
+        raise ValueError("切分日期必须是有效的 YYYY-MM-DD")
+    for field, column in overrides.items():
+        if field not in ALIASES or not isinstance(column, str):
+            raise ValueError(f"未知映射字段：{field}")
+        if rows and not any(column in row for row in rows):
+            raise ValueError(f"未找到映射列：{column}")
     if limit:
         rows = rows[:limit]
 
     raw_scores: list[float] = []
     for row in rows:
         try:
-            raw_scores.append(float(pick(row, "score", overrides)))
+            value = score_value(pick(row, "score", overrides))
+            if math.isfinite(value):
+                raw_scores.append(value)
         except ValueError:
             pass
-    scale = detect_scale(raw_scores)
+    scale = detect_scale(raw_scores) if score_scale == "auto" else score_scale
 
     out: list[dict] = []
     skipped = {"无正文": 0, "无游戏名": 0, "无日期": 0, "无评分": 0}
@@ -234,23 +276,24 @@ def convert(src: pathlib.Path, game_override: str = "", split_date: str = "",
             continue
         date = parse_date(pick(row, "date", overrides))
         try:
-            score = normalize_score(float(pick(row, "score", overrides)), scale)
+            score = normalize_score(score_value(pick(row, "score", overrides)), scale)
         except ValueError:
             skipped["无评分"] += 1
             continue
 
+        if split_date and not date:
+            skipped["无日期"] += 1
+            continue  # 无法判断属于更新前还是更新后
         version = pick(row, "version", overrides) or version_override
         if not version and split_date and date:
             version = "before" if date < split_date else "after"
         if not version:
             version = "all"                  # 单版本：归因可跑，版本对比会提示无法比较
-        if not date:
-            date = "1970-01-01"              # 缺日期不丢弃，避免版本排序错乱
 
         likes_raw = pick(row, "likes", overrides)
         try:
             likes = int(float(likes_raw)) if likes_raw else 0
-        except ValueError:
+        except (ValueError, OverflowError):
             likes = 0
 
         out.append({
@@ -269,35 +312,66 @@ def convert(src: pathlib.Path, game_override: str = "", split_date: str = "",
 def import_file(src, out_path="data/reviews.json", merge: bool = False,
                 game_override: str = "", split_date: str = "",
                 version_override: str = "", overrides: dict[str, str] | None = None,
-                limit: int = 0) -> dict:
+                limit: int = 0, score_scale: str = "auto", dry_run: bool = False,
+                expected_digest: str | None = None) -> dict:
     """文件 → reviews.json。CLI 和 HTTP 接口共用这一份逻辑，避免两套实现走偏。"""
     src = pathlib.Path(src)
     if not src.exists():
         return {"ok": False, "error": f"找不到文件：{src.name}"}
 
-    records, scale, skipped = convert(src, game_override, split_date, version_override, overrides, limit)
+    records, scale, skipped = convert(src, game_override, split_date, version_override, overrides, limit, score_scale)
     dst = pathlib.Path(out_path)
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    before = dst.read_bytes() if dst.exists() else b""
+    digest = hashlib.sha256(before).hexdigest()
+    if expected_digest is not None and expected_digest != digest:
+        return {"ok": False, "error": "语料在预览后已改变，请重新预览。", "conflict": True}
     added = len(records)
+    dropped = {k: v for k, v in skipped.items() if v}
+    if not added:
+        return {"ok": False, "written": 0, "scale": scale, "dropped": dropped,
+                "error": "没有解析出有效记录，请检查正文、游戏名、评分以及切分所需的日期。"}
     kept_n = 0
+    replaced = []
+    sample = records[:3]
+    warnings = []
+    if score_scale == 'auto':
+        warnings.append(f"自动推测为 {scale} 分制，低分样本可能产生歧义，请核对预览或手动指定分制。")
+    if any(not r['date'] for r in records):
+        warnings.append("部分评论日期未知，保留用于版本归因，但会排除在时间窗统计之外。")
+    if any(r['version'] == 'all' for r in records):
+        warnings.append("部分评论没有版本，已归入 all；如需更新前后对比，请设置切分日期或使用明确时间窗口。")
     if merge and dst.exists():
-        try:
-            kept = json.loads(dst.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            kept = []
+        kept = json.loads(before.decode('utf-8'))  # 原语料损坏时停止，不静默丢弃
         new_games = {r["game"] for r in records}
+        replaced = sorted({r['game'] for r in kept} & new_games)
         kept = [r for r in kept if r.get("game") not in new_games]
         kept_n = len(kept)
         records = kept + records
-        for i, r in enumerate(records, 1):
-            r["id"] = f"r{i:04d}"
-
-    dropped = {k: v for k, v in skipped.items() if v}
-    if not records:
-        return {"ok": False, "written": 0, "scale": scale, "dropped": dropped,
-                "error": "没有解析出有效记录，请检查是否缺少「正文 / 游戏名 / 日期 / 评分」四列"}
-
-    dst.write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
+    # 保留已有唯一 ID；为碰撞或缺失的 ID 分配新 ID，防止跨游戏引用错位。
+    used = set()
+    for i, r in enumerate(records, 1):
+        rid = str(r.get('id') or f'r{i:04d}')
+        while rid in used:
+            rid += '_new'
+        r['id'] = rid
+        used.add(rid)
+    if not dry_run:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=dst.parent,
+                                         suffix='.tmp', delete=False) as tmp:
+            tmp_path = pathlib.Path(tmp.name)
+            try:
+                json.dump(records, tmp, ensure_ascii=False, indent=1, allow_nan=False)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            except BaseException:
+                tmp.close()
+                tmp_path.unlink(missing_ok=True)
+                raise
+        try:
+            os.replace(tmp_path, dst)
+        finally:
+            tmp_path.unlink(missing_ok=True)
     games = sorted({r["game"] for r in records})
     return {
         "ok": True,
@@ -307,6 +381,11 @@ def import_file(src, out_path="data/reviews.json", merge: bool = False,
         "kept": kept_n,
         "games": {g: sorted({r["version"] for r in records if r["game"] == g}) for g in games},
         "dropped": dropped,
+        "preview": dry_run,
+        "dataset_digest": digest,
+        "replaced_games": replaced,
+        "sample": sample,
+        "warnings": warnings,
     }
 
 
@@ -322,6 +401,8 @@ def main() -> int:
     ap.add_argument("--map", action="append", default=[], metavar="FIELD=COL",
                     help="手动指定列名，如 --map text=review_text")
     ap.add_argument("--limit", type=int, default=0, help="只取前 N 条")
+    ap.add_argument("--score-scale", choices=['auto', 'bool', '5', '10'], default='auto', help="原始评分分制")
+    ap.add_argument("--dry-run", action='store_true', help="仅预览，不写入语料")
     ap.add_argument("--json", action="store_true", help="输出机器可读的结果（供页面调用）")
     args = ap.parse_args()
 
@@ -331,6 +412,7 @@ def main() -> int:
         version_override=args.version,
         overrides=dict(m.split("=", 1) for m in args.map),
         limit=args.limit,
+        score_scale=args.score_scale, dry_run=args.dry_run,
     )
 
     if args.json:
@@ -342,7 +424,9 @@ def main() -> int:
         return 1 if str(result.get("error", "")).startswith("找不到") else 2
 
     print(f"识别分制：{result['scale']}（已归一化到 1-10）")
-    print(f"写入 {result['written']} 条 → {args.out}（合并后共 {result['total']} 条）")
+    print(f"{'预览' if args.dry_run else '写入'} {result['written']} 条 → {args.out}（合并后共 {result['total']} 条）")
+    for warning in result['warnings']:
+        print(f"提示：{warning}")
     print(f"游戏：{'、'.join(result['games'])}")
     for g, vs in result["games"].items():
         print(f"  {g}：版本 {'、'.join(vs)}")

@@ -27,5 +27,5 @@ API_KEY = os.getenv("LLM_API_KEY", "")
 BASE_URL = os.getenv("LLM_BASE_URL", "https://api.deepseek.com/v1").rstrip("/")
 MODEL = os.getenv("LLM_MODEL", "deepseek-flash")
 
-MAX_STEPS = int(os.getenv("AGENT_MAX_STEPS", "5"))
+MAX_STEPS = max(1, int(os.getenv("AGENT_MAX_STEPS", "5")))
 MAX_HISTORY_TURNS = int(os.getenv("AGENT_MAX_HISTORY_TURNS", "6"))

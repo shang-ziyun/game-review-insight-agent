@@ -10,6 +10,8 @@
 """
 import json
 import pathlib
+from datetime import date
+from threading import RLock
 from statistics import mean
 
 from .aspects import NEGATIVE_MAX, POSITIVE_MIN, aspects_of
@@ -20,6 +22,7 @@ REVIEWS_FILE = ROOT / "data" / "reviews.json"
 
 _reviews: list[dict] | None = None
 _index_cache: dict[tuple[str, str], BM25Index] = {}
+DATA_LOCK = RLock()  # 导入切换语料与单次工具计算互斥，避免新旧索引混用
 
 
 # ---------- 数据加载与索引 ----------
@@ -65,10 +68,8 @@ def _resolve_game(name: str) -> str:
     pool = games()
     if name in pool:
         return name
-    for g in pool:
-        if name in g or g in name:
-            return g
-    return ""
+    matches = [g for g in pool if name in g or g in name]
+    return matches[0] if len(matches) == 1 else ""
 
 
 def _resolve_version(game: str, version: str) -> str:
@@ -80,9 +81,7 @@ def _resolve_version(game: str, version: str) -> str:
         return ""
     if version in pool:
         return version
-    for v in pool:
-        if v.startswith(version) or version.startswith(v):
-            return v
+    # 1.30 不应误匹配 1.3，未知或不完整版本交给调用方明确报错。
     return version
 
 
@@ -117,7 +116,7 @@ def _by_id(rid: str) -> dict:
 
 def _fmt(r: dict, width: int = 92) -> str:
     text = r["text"] if len(r["text"]) <= width else r["text"][:width] + "…"
-    return f"[{r['game']} v{r['version']}｜{r['score']} 分｜赞 {r['likes']}｜{r['date']}] {text}"
+    return f"[ID:{r['id']}｜{r['game']} v{r['version']}｜{r['score']} 分｜赞 {r['likes']}｜{r['date'] or '日期未知'}] {text}"
 
 
 def _sentence_for(text: str, aspect: str) -> str:
@@ -142,7 +141,13 @@ def _sentence_for(text: str, aspect: str) -> str:
 def search_reviews(query: str, game: str = "", version: str = "", limit: int = 8) -> str:
     """按语义关键词检索原始评论，返回原文与评分，作为一切结论的证据。"""
     g = _resolve_game(game)
-    v = _resolve_version(g, version) if g else ""
+    if game.strip() and not g:
+        return f"没有找到这款游戏或名称有歧义：{game}。可用：{'、'.join(games())}"
+    if version and not g:
+        return "按版本检索时请同时指定游戏，避免混用不同游戏的版本。"
+    v = _resolve_version(g, version)
+    if v and v not in versions_of(g):
+        return f"版本不存在。{g} 可用版本：{'、'.join(versions_of(g))}"
     index = _index_for(g, v)
     if not index.docs:
         scope = f"{g} v{v}" if g and v else (g or "全部")
@@ -153,8 +158,7 @@ def search_reviews(query: str, game: str = "", version: str = "", limit: int = 8
         return f"在 {g or '全部游戏'} 里没有检索到与「{query}」相关的评论。"
 
     rows = [_by_id(h["id"]) for h in hits]
-    rows.sort(key=lambda r: -r["score"])  # 先看好评，方便对比两极观点
-    lines = [f"命中 {len(rows)} 条（按评分从高到低）："]
+    lines = [f"命中 {len(rows)} 条（按 BM25 相关度降序）："]
     lines += [_fmt(r) for r in rows]
     return "\n".join(lines)
 
@@ -199,22 +203,24 @@ def analyze_aspects(game: str, version: str = "") -> str:
     problems = sorted(
         [a for a in stats if stats[a]["neg"] > 0],
         key=lambda a: -stats[a]["neg"],
-    )[:5]
-    lines = [head, "", "问题归因（按差评条数降序）："]
+    )
+    lines = [head, "", "问题归因（按低分评论提及条数降序）：",
+             "口径：统计低分评论提及的方面，不代表该方面的情感；一条评论可提及多个方面，占比不可相加。"]
+    if total < 30:
+        lines.append("样本不足 30 条，仅作描述，不宜推断总体口碑。")
     if not problems:
         lines.append("没有明显的差评聚集方面。")
     for i, a in enumerate(problems, 1):
         s = stats[a]
         ratio = s["neg"] / s["mention"]
-        line = f"{i}. {a}：提及 {s['mention']} 条，其中差评 {s['neg']} 条（{ratio:.0%}）"
+        line = f"{i}. {a}：提及 {s['mention']} 条，其中低分评论 {s['neg']} 条（占该方面提及 {ratio:.0%}，占全部样本 {s['neg']/total:.1%}）"
         lines.append(line)
         if s["top_neg"]:
             t = s["top_neg"]
             snippet = _sentence_for(t["text"], a)
-            lines.append(f"   高赞差评（赞 {t['likes']}）：{snippet}")
+            lines.append(f"   高赞差评中的方面原话 [ID:{t['id']}｜{t['game']} v{t['version']}｜{t['date'] or '日期未知'}｜赞 {t['likes']}]：{snippet}")
 
-    # 只有"好评多于差评、且在该方面提及中占比过半"的方面才叫口碑好，
-    # 否则会和上面的问题清单自相矛盾（同一个方面既在问题里又在优点里）
+    # 单独列出高分评论常提及的方面，不把整条评分解释成方面情感。
     merits = sorted(
         [
             a
@@ -227,16 +233,40 @@ def analyze_aspects(game: str, version: str = "") -> str:
     )[:3]
     if merits:
         lines.append("")
-        lines.append("口碑较好的方面：" + "、".join(f"{a}（好评 {stats[a]['pos']} 条）" for a in merits))
+        lines.append("高分评论较多提及的方面（非方面情感判定）：" + "、".join(f"{a}（好评 {stats[a]['pos']} 条）" for a in merits))
 
     return "\n".join(lines)
 
 
-def compare_versions(game: str, base_version: str = "", target_version: str = "") -> str:
-    """对比同一游戏两个版本的口碑变化，定位是哪个方面恶化/改善。"""
+def compare_versions(game: str, base_version: str = "", target_version: str = "",
+                     base_start: str = "", base_end: str = "",
+                     target_start: str = "", target_end: str = "") -> str:
+    """对比版本或明确日期窗口，描述整体评分与低分提及占比变化。"""
     g = _resolve_game(game)
     if not g:
         return f"没有找到这款游戏。可用：{'、'.join(games())}"
+
+    windows = (base_start, base_end, target_start, target_end)
+    if any(windows):
+        if not all(windows):
+            return "时间窗参数必须同时提供 base_start/base_end/target_start/target_end（YYYY-MM-DD，含首尾日期）。"
+        if base_version or target_version:
+            return "请在版本对比和时间窗对比中选择一种，不要同时提供版本号与日期窗口。"
+        try:
+            parsed = [date.fromisoformat(v) for v in windows]
+        except (ValueError, TypeError):
+            return "日期格式错误，请使用有效的 YYYY-MM-DD 日期。"
+        if any(d.isoformat() != raw for d, raw in zip(parsed, windows)):
+            return "日期格式错误，请使用 YYYY-MM-DD 日期。"
+        a, b, c, d = parsed
+        if not a <= b < c <= d:
+            return "时间窗顺序错误：开始日期不能晚于结束日期，基准窗口必须早于目标窗口且不能重叠。"
+        rows = _select(g)
+        old = [r for r in rows if base_start <= r.get('date', '') <= base_end]
+        new = [r for r in rows if target_start <= r.get('date', '') <= target_end]
+        excluded = sum(not r.get('date') for r in rows)
+        return _compare_rows(g, old, new, f"{base_start} ~ {base_end}",
+                             f"{target_start} ~ {target_end}", excluded)
 
     vs = versions_of(g)
     if len(vs) < 2:
@@ -249,8 +279,12 @@ def compare_versions(game: str, base_version: str = "", target_version: str = ""
         return "两个版本相同，无法对比。"
 
     old, new = _select(g, base), _select(g, target)
+    return _compare_rows(g, old, new, f"v{base}", f"v{target}")
+
+
+def _compare_rows(game, old, new, base_label, target_label, excluded=0) -> str:
     if not old or not new:
-        return "其中一个版本没有评论数据。"
+        return f"其中一个对比范围没有评论数据（基准 {len(old)} 条 / 目标 {len(new)} 条），无法对比。"
 
     def summary(rows):
         total = len(rows)
@@ -269,30 +303,35 @@ def compare_versions(game: str, base_version: str = "", target_version: str = ""
         return counter
 
     ao, an = aspect_neg(old), aspect_neg(new)
-    deltas = {a: an.get(a, 0) - ao.get(a, 0) for a in set(ao) | set(an)}
-    worse = sorted([a for a in deltas if deltas[a] > 0], key=lambda a: -deltas[a])[:3]
-    better = sorted([a for a in deltas if deltas[a] < 0], key=lambda a: deltas[a])[:3]
+    deltas = {a: an.get(a, 0) / b_n - ao.get(a, 0) / a_n for a in set(ao) | set(an)}
+    worse = sorted([a for a in deltas if deltas[a] > 1e-12], key=lambda a: (-deltas[a], a))[:3]
+    better = sorted([a for a in deltas if deltas[a] < -1e-12], key=lambda a: (deltas[a], a))[:3]
 
     def span(rows) -> str:
-        """每个版本本身是一段发布后的时间窗，对比即"更新前后两个时间窗"的对比。"""
-        ds = sorted(r["date"] for r in rows)
+        """展示本组实际样本覆盖日期，不把版本范围冒充严格日期筛选。"""
+        ds = sorted(r["date"] for r in rows if r.get("date"))
         return f"{ds[0]} ~ {ds[-1]}" if ds else "—"
 
     lines = [
-        f"【{g}】更新前 v{base}（{span(old)}） → 更新后 v{target}（{span(new)}），各 {a_n} / {b_n} 条",
+        f"【{game}】基准 {base_label}（{span(old)}） → 目标 {target_label}（{span(new)}），各 {a_n} / {b_n} 条",
         f"均分 {a_avg:.2f} → {b_avg:.2f}（{b_avg - a_avg:+.2f}）",
-        f"差评率 {a_neg:.0%} → {b_neg:.0%}（{(b_neg - a_neg) * 100:+.0f} 个百分点）",
+        f"差评率 {a_neg:.0%} → {b_neg:.0%}（{(b_neg - a_neg) * 100:+.1f} 个百分点）",
+        "方面口径：低分评论提及该方面的条数 / 各自全部样本数；不是方面情感或因果判定。",
     ]
+    if min(a_n, b_n) < 30:
+        lines.append("至少一个窗口样本不足 30 条，仅作描述，不宜推断总体趋势。")
+    if excluded:
+        lines.append(f"时间窗统计已排除 {excluded} 条日期未知的评论。")
     if worse:
         lines.append("")
-        lines.append("差评增加最多的方面：")
+        lines.append("低分提及占比上升最多的方面：")
         for a in worse:
-            lines.append(f"- {a}：差评 {ao.get(a, 0)} → {an.get(a, 0)} 条（{deltas[a]:+d}）")
+            lines.append(f"- {a}：低分提及 {ao.get(a, 0)}/{a_n} → {an.get(a, 0)}/{b_n} 条（{ao.get(a, 0)/a_n:.1%} → {an.get(a, 0)/b_n:.1%}，{deltas[a]*100:+.1f} 个百分点）")
     if better:
         lines.append("")
-        lines.append("差评减少最多的方面：")
+        lines.append("低分提及占比下降最多的方面：")
         for a in better:
-            lines.append(f"- {a}：差评 {ao.get(a, 0)} → {an.get(a, 0)} 条（{deltas[a]:+d}）")
+            lines.append(f"- {a}：低分提及 {ao.get(a, 0)}/{a_n} → {an.get(a, 0)}/{b_n} 条（{ao.get(a, 0)/a_n:.1%} → {an.get(a, 0)/b_n:.1%}，{deltas[a]*100:+.1f} 个百分点）")
     if not worse and not better:
         lines.append("两个版本的差评方面没有明显变化。")
     return "\n".join(lines)
@@ -322,7 +361,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "analyze_aspects",
-            "description": "按方面（性能/付费/数值平衡/剧情文案/玩法手感/BUG稳定性/运营客服/美术音乐）归因一个版本的评论，输出各方面差评条数与高赞差评原文。回答'为什么差评多/玩家在抱怨什么'必须先用它。",
+            "description": "按八个方面统计低分评论提及条数、占比与高赞原话。规则不判断方面情感；整条低分不代表提及的每个方面都差。回答'为什么差评多/玩家在抱怨什么'先用它，结论应保留此口径。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -337,13 +376,17 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "compare_versions",
-            "description": "对比同一游戏两个版本的口碑变化：均分、差评率、哪些方面差评增加/减少。回答'这次更新是不是变差了/和上个版本比怎么样'必须用它。",
+            "description": "对比同一游戏两个版本或两个明确日期窗口的均分、差评率、低分评论方面提及占比。指定日期时提供全部四个窗口参数，不传版本号。日期范围含首尾且不得重叠；未给更新日期时不能猜测更新前后七天的窗口，应询问用户。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "game": {"type": "string", "description": "游戏名"},
                     "base_version": {"type": "string", "description": "作为基准的旧版本，留空取倒数第二个版本"},
                     "target_version": {"type": "string", "description": "要比较的新版本，留空取最新版本"},
+                    "base_start": {"type": "string", "description": "基准窗口开始日期 YYYY-MM-DD"},
+                    "base_end": {"type": "string", "description": "基准窗口结束日期 YYYY-MM-DD"},
+                    "target_start": {"type": "string", "description": "目标窗口开始日期 YYYY-MM-DD"},
+                    "target_end": {"type": "string", "description": "目标窗口结束日期 YYYY-MM-DD"},
                 },
                 "required": ["game"],
             },
@@ -362,8 +405,20 @@ def call_tool(name: str, arguments: dict) -> str:
     fn = REGISTRY.get(name)
     if fn is None:
         return f"未知工具：{name}，可用：{'、'.join(REGISTRY)}"
+    if not isinstance(arguments, dict):
+        return "参数错误：工具参数必须是 JSON 对象。"
+    schema = next(t['function']['parameters'] for t in TOOLS if t['function']['name'] == name)
+    for key, value in arguments.items():
+        prop = schema['properties'].get(key)
+        if prop is None:
+            return f"参数错误：未知字段 {key}。"
+        if prop['type'] == 'string' and not isinstance(value, str):
+            return f"参数错误：{key} 必须是字符串。"
+        if prop['type'] == 'integer' and (not isinstance(value, int) or isinstance(value, bool)):
+            return f"参数错误：{key} 必须是整数。"
     try:
-        return str(fn(**arguments))
+        with DATA_LOCK:
+            return str(fn(**arguments))
     except TypeError as exc:
         return f"参数错误：{exc}"
     except Exception as exc:  # 工具失败不应让整条链路崩掉

@@ -20,8 +20,12 @@ from .tools import TOOLS, call_tool
 
 
 def run(question: str, session_id: str = "default", llm=None):
-    llm = llm or build_llm()
     t0 = time.perf_counter()
+    try:
+        llm = llm or build_llm()
+    except Exception as exc:
+        yield {"type": "error", "message": f"模型初始化失败：{exc}"}
+        return
     shown = question
     enriched = memory.enrich(session_id, question)
     messages = (
@@ -36,6 +40,15 @@ def run(question: str, session_id: str = "default", llm=None):
         "rewritten": enriched != question,  # 本轮是否做了指代补全
     }
 
+    tool_count = 0
+    observations = []
+
+    def finish(answer, step, limited=False):
+        memory.add(session_id, shown, answer)
+        return {"type": "final", "content": answer, "steps": step,
+                "tool_calls": tool_count, "limited": limited,
+                "ms": round((time.perf_counter() - t0) * 1000, 1)}
+
     for step in range(1, config.MAX_STEPS + 1):
         try:
             reply = llm.chat(messages, TOOLS)
@@ -46,15 +59,11 @@ def run(question: str, session_id: str = "default", llm=None):
         calls = reply.get("tool_calls") or []
         if not calls:
             answer = (reply.get("content") or "").strip()
-            memory.add(session_id, shown, answer)
-            yield {
-                "type": "final",
-                "content": answer,
-                "steps": step,
-                "ms": round((time.perf_counter() - t0) * 1000, 1),
-            }
+            yield finish(answer or "模型未返回有效回答，请缩小问题范围后重试。", step)
             return
 
+        # 同时限制轮数和真实执行次数。并行返回十个调用也不能绕过上限。
+        calls = calls[:max(0, config.MAX_STEPS - tool_count)]
         messages.append(
             {
                 "role": "assistant",
@@ -73,9 +82,11 @@ def run(question: str, session_id: str = "default", llm=None):
             }
         )
         for call in calls:
+            tool_count += 1
             yield {"type": "tool_call", "step": step, "name": call["name"], "args": call["arguments"]}
             t_tool = time.perf_counter()
             result = call_tool(call["name"], call["arguments"])
+            observations.append((call["name"], result))
             yield {
                 "type": "tool_result",
                 "step": step,
@@ -87,5 +98,21 @@ def run(question: str, session_id: str = "default", llm=None):
             messages.append(
                 {"role": "tool", "tool_call_id": call["id"], "name": call["name"], "content": result}
             )
+        if tool_count >= config.MAX_STEPS:
+            break
 
-    yield {"type": "error", "message": f"超过最大推理步数（{config.MAX_STEPS}），已中止。"}
+    # 最后一次请求不暴露工具，只允许基于已有证据收尾。
+    messages.append({"role": "user", "content":
+                     "工具调用预算已耗尽。请基于已有工具结果给出简短总结，保留样本范围、统计口径和引用 ID；不能再调用工具，不能猜测缺失信息。"})
+    answer = ""
+    try:
+        reply = llm.chat(messages, None)
+        if not reply.get("tool_calls"):
+            answer = (reply.get("content") or "").strip()
+    except Exception:
+        pass
+    notice = f"已达到工具调用上限（{config.MAX_STEPS}），以下仅基于已取得的数据。"
+    if not answer:
+        answer = "未能生成总结，保留已有工具结果供核对：\n\n" + "\n\n".join(
+            f"【{name}】\n{result}" for name, result in observations)
+    yield finish(notice + "\n\n" + answer, min(step, config.MAX_STEPS), limited=True)

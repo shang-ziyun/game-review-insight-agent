@@ -59,7 +59,8 @@
           list = { tag: type };
           out.push(`<${type}>`);
         }
-        out.push(`<li>${inline(bullet ? bullet[1] : ordered[2])}</li>`);
+        const value = ordered ? ` value="${Number(ordered[1])}"` : '';
+        out.push(`<li${value}>${inline(bullet ? bullet[1] : ordered[2])}</li>`);
         continue;
       }
       if (list) { out.push(`</${list.tag}>`); list = null; }
@@ -290,7 +291,7 @@
 
   /* ---------------- 侧栏 / 状态 ---------------- */
 
-  const TOOL_ICONS = { search_wiki: '⌕', get_game_rank: '≣', calc_build: '∑' };
+  const TOOL_ICONS = { search_reviews: '⌕', analyze_aspects: '≣', compare_versions: '∑' };
 
   function renderTools(tools) {
     const box = $('toolList');
@@ -319,20 +320,60 @@
 
   /* ---------------- 语料导入 ---------------- */
 
-  async function uploadDataset(file) {
+  let importFile = null;
+  let importPreview = null;
+  let importBusy = false;
+
+  function importParams() {
+    const mapping = {};
+    for (const [field, id] of Object.entries({text:'mapText', score:'mapScore', date:'mapDate', game:'mapGame', version:'mapVersion', likes:'mapLikes'})) {
+      if ($(id).value.trim()) mapping[field] = $(id).value.trim();
+    }
+    return new URLSearchParams({name:importFile.name, score_scale:$('importScale').value,
+      game:$('importGame').value.trim(), split_date:$('importSplit').value,
+      mapping:JSON.stringify(mapping)});
+  }
+
+  function invalidateImport() {
+    importPreview = null;
+    $('confirmImport').hidden = true;
+    $('uploadResult').textContent = '请预览，核对分制、样例和替换范围后再写入。';
+  }
+
+  async function uploadDataset(commit = false) {
+    if (!importFile || importBusy || (commit && !importPreview)) return;
     const box = $('uploadResult');
+    const params = importParams();
+    if (commit) params.set('dataset_digest', importPreview.dataset_digest);
+    else params.set('preview', '1');
+    importBusy = true;
+    const controls = [...$('importOptions').querySelectorAll('input, select, button'), $('uploadBtn')];
+    controls.forEach((n) => n.disabled = true);
     box.className = 'corpus-result busy';
-    box.textContent = `正在导入 ${file.name}…`;
+    box.textContent = commit ? '正在写入…' : '正在解析预览…';
     try {
-      const buf = await file.arrayBuffer();
-      const r = await fetch('/api/import?name=' + encodeURIComponent(file.name), {
+      const buf = await importFile.arrayBuffer();
+      const r = await fetch('/api/import?' + params.toString(), {
         method: 'POST',
         body: buf,
       });
       const d = await r.json();
-      if (!d.ok) {
+      if (!r.ok || !d.ok) {
+        importPreview = null;
+        $('confirmImport').hidden = true;
         box.className = 'corpus-result bad';
         box.textContent = d.error || '导入失败';
+        return;
+      }
+      if (!commit) {
+        importPreview = d;
+        $('confirmImport').hidden = false;
+        box.className = 'corpus-result good';
+        const sample = (d.sample || []).map((x) => `${x.game} / ${x.version} / ${x.score}分 / ${x.date || '日期未知'}\n${x.text}`).join('\n\n');
+        box.textContent = `预览：${d.written} 条，原始分制 ${d.scale}。尚未写入。\n` +
+          `将替换：${(d.replaced_games || []).join('、') || '无已有游戏'}\n` +
+          `丢弃：${JSON.stringify(d.dropped || {})}\n` +
+          (d.warnings || []).join('\n') + '\n\n标准化样例：\n' + sample;
         return;
       }
       const games = Object.keys(d.games || {});
@@ -343,11 +384,13 @@
       box.className = 'corpus-result good';
       box.textContent =
         `已写入 ${d.written} 条：${detail}` +
-        (dropped ? `，丢弃 ${dropped} 条（缺正文或日期）` : '') +
+        (dropped ? `，丢弃 ${dropped} 条无效记录` : '') +
         `。当前共 ${d.reviews} 条。`;
       $('mChunks').textContent = d.reviews;
-      $('corpusCount').textContent = (d.games || 0) + ' 款';
       $('corpusCount').textContent = games.length + ' 款';
+      importPreview = null;
+      importFile = null;
+      $('importOptions').hidden = true;
       if (games.length) {
         const q = `${games[0]} 最近一个版本为什么差评这么多？`;
         if (!SUGGESTIONS.some((x) => x.q === q)) {
@@ -356,8 +399,13 @@
         renderSuggest();
       }
     } catch (e) {
+      importPreview = null;
+      $('confirmImport').hidden = true;
       box.className = 'corpus-result bad';
       box.textContent = '上传失败：' + (e && e.message ? e.message : '网络异常');
+    } finally {
+      importBusy = false;
+      controls.forEach((n) => n.disabled = false);
     }
   }
 
@@ -425,10 +473,32 @@
     uploadBtn.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => {
       const f = fileInput.files && fileInput.files[0];
-      if (f) uploadDataset(f);
+      if (f) {
+        importFile = null;
+        invalidateImport();
+        $('importOptions').hidden = true;
+        if (f.size > 30 * 1024 * 1024) {
+          $('uploadResult').textContent = '文件超过 30MB，请先拆分。';
+        } else {
+          importFile = f;
+          $('importOptions').hidden = false;
+          $('importFileName').textContent = f.name;
+          $('importGame').value = f.name.replace(/\.[^.]+$/, '').split(/[_\-\s.]+/)[0];
+          invalidateImport();
+        }
+      }
       fileInput.value = '';
     });
   }
+  $('previewImport').onclick = () => uploadDataset(false);
+  $('confirmImport').onclick = () => uploadDataset(true);
+  $('cancelImport').onclick = () => {
+    importFile = null;
+    invalidateImport();
+    $('importOptions').hidden = true;
+    $('uploadResult').textContent = '已取消，语料未改变。';
+  };
+  $('importOptions').querySelectorAll('input, select').forEach((n) => n.addEventListener('input', invalidateImport));
 
   input.addEventListener('input', autoGrow);
   input.addEventListener('keydown', (e) => {

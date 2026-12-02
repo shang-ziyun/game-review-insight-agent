@@ -12,5 +12,15 @@
 {"id":"q12","q":"长夜将至 1.1 里提到掉线的评论，说几条原话","expect_tools":["search_reviews"],"expect_keywords":["命中","掉线"]}
 {"id":"q13","q":"归墟 1.3 为什么差评多，给我看几条玩家评论","expect_tools":["analyze_aspects","search_reviews"],"expect_keywords":["性能","命中"]}
 {"id":"q14","q":"星海清扫队 2.1 玩家在抱怨什么，举几个例子","expect_tools":["analyze_aspects","search_reviews"],"expect_keywords":["付费","命中"]}
-{"id":"q15","q":"你能做什么","expect_tools":[],"expect_keywords":["search_reviews","analyze_aspects"]}
-{"id":"q16","q":"这个工具有什么功能","expect_tools":[],"expect_keywords":["compare_versions","检索"]}
+{"id":"q15","q":"你能做什么","expect_tools":[],"expect_keyword_groups":[["search_reviews","检索"],["analyze_aspects","归因"],["compare_versions","对比"]]}
+{"id":"q16","q":"这个工具有什么功能","expect_tools":[],"expect_keyword_groups":[["compare_versions","对比"],["search_reviews","检索"]]}
+{"id":"q17","q":"原神为什么差评那么多","expect_tools":[],"expect_keywords":["没有","原神"]}
+{"id":"q18","q":"最近口碑怎么样","expect_tools":[],"expect_keywords":["哪款游戏"]}
+{"id":"q19","q":"归墟 9.9 为什么差评多","expect_tools":["analyze_aspects"],"expect_keywords":["没有","9.9"],"expect_calls":[{"name":"analyze_aspects","args":{"game":"归墟","version":"9.9"}}]}
+{"id":"q20","q":"归墟 9.9 掉帧的评论，给几条原话","expect_tools":["search_reviews"],"expect_keywords":["版本不存在"],"expect_calls":[{"name":"search_reviews","args":{"game":"归墟","version":"9.9"}}],"forbid_keywords":["ID:"]}
+{"id":"q21","q":"归墟对比 2026-09-01 到 2026-09-07 与 2026-09-08 到 2026-09-14","expect_tools":["compare_versions"],"expect_keywords":["没有评论数据"],"expect_calls":[{"name":"compare_versions","args":{"game":"归墟","base_start":"2026-09-01","base_end":"2026-09-07","target_start":"2026-09-08","target_end":"2026-09-14"}}]}
+{"id":"q22","q":"归墟对比 2026-02-30 到 2026-03-01 与 2026-03-02 到 2026-03-03","expect_tools":["compare_versions"],"expect_keywords":["日期格式错误"]}
+{"id":"q23","q":"归墟对比 2026-09-01 到 2026-09-07 与 2026-09-07 到 2026-09-14","expect_tools":["compare_versions"],"expect_keywords":["不能重叠"]}
+{"id":"q24","q":"归墟对比更新前后7天","expect_tools":[],"expect_keywords":["日期"]}
+{"id":"q25","q":"归墟 1.3 性能为什么差评多","expect_tools":["analyze_aspects"],"expect_keywords":["不代表该方面的情感","性能"],"require_evidence":true}
+{"id":"q26","q":"长夜将至 1.0 里掉线的评论，给几条原话","expect_tools":["search_reviews"],"expect_keywords":["掉线"],"expect_calls":[{"name":"search_reviews","args":{"game":"长夜将至","version":"1.0"}}],"require_evidence":true}

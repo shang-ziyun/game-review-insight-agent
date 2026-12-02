@@ -508,3 +508,12 @@ textarea#q::placeholder { color: #5d667a; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+/* 导入配置：先核对标准化结果，再写入语料。 */
+.import-options { margin-top:12px; font-size:12px; }
+.import-options[hidden], #confirmImport[hidden] { display:none; }
+.import-options label { display:block; margin-top:9px; color:var(--muted); }
+.import-options input, .import-options select { box-sizing:border-box; display:block; width:100%; margin-top:4px; padding:7px; border:1px solid var(--line-strong); border-radius:6px; background:var(--panel-2); color:var(--text); font:inherit; color-scheme:dark; }
+.import-options input:focus, .import-options select:focus { outline:1px solid var(--accent); }
+.import-mapping { display:grid; grid-template-columns:1fr 1fr; gap:0 8px; }
+#importFileName { overflow-wrap:anywhere; }
+#uploadResult { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow-y:auto; }
