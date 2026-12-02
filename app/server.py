@@ -11,11 +11,14 @@
 SSE 的要点只有三条——Content-Type 为 text/event-stream、不设 Content-Length、
 每条事件用 \n\n 结尾并立刻 flush；满足这三条，浏览器 fetch 就能边收边渲染。
 """
+import importlib.util
 import json
 import pathlib
+import re
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -24,7 +27,7 @@ if str(ROOT) not in sys.path:
 from app import config  # noqa: E402
 from app.agent import run  # noqa: E402
 from app.memory import memory  # noqa: E402
-from app.tools import TOOLS, all_reviews  # noqa: E402
+from app.tools import TOOLS, all_reviews, games, reload_reviews  # noqa: E402
 
 STATIC = ROOT / "static"
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -39,6 +42,22 @@ TOOL_META = [
     for t in TOOLS
 ]
 
+
+
+
+_IMPORTER = None
+
+
+def _importer():
+    """加载 scripts/import_reviews.py（同一份逻辑，CLI 与 HTTP 共用）。"""
+    global _IMPORTER
+    if _IMPORTER is None:
+        path = ROOT / "scripts" / "import_reviews.py"
+        spec = importlib.util.spec_from_file_location("import_reviews", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _IMPORTER = mod
+    return _IMPORTER
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -81,6 +100,7 @@ class Handler(BaseHTTPRequestHandler):
                 "max_steps": config.MAX_STEPS,
                 "max_history_turns": config.MAX_HISTORY_TURNS,
                 "reviews": len(all_reviews()),
+                "games": len(games()),
                 "tools": TOOL_META,
             })
         elif path.startswith("/api/memory/"):
@@ -90,8 +110,57 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json({"error": "not found"}, 404)
 
+    def _import_dataset(self) -> None:
+        """接收上传的评论文件（xlsx / csv / jsonl），合并进 data/reviews.json。
+
+        请求体是文件原始字节，文件名放在 ?name= 里——这样就不用解析 multipart，
+        标准库也够用。缺游戏名列时用文件名兜底（"鸣潮_评论导出.xlsx" → 鸣潮）。
+        """
+        name = (parse_qs(urlsplit(self.path).query).get("name") or ["upload.dat"])[0]
+        suffix = pathlib.Path(name).suffix.lower()
+        if suffix == ".xls":
+            self._json({"ok": False, "error": "不支持旧版 .xls，请另存为 .xlsx 或导出 CSV"}, 400)
+            return
+        if suffix not in (".xlsx", ".xlsm", ".csv", ".jsonl", ".json"):
+            self._json({"ok": False, "error": f"不支持的格式 {suffix or '（无扩展名）'}"}, 400)
+            return
+
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            self._json({"ok": False, "error": "文件为空"}, 400)
+            return
+        if length > 30 * 1024 * 1024:
+            self._json({"ok": False, "error": "文件超过 30MB，请先裁剪或拆分"}, 413)
+            return
+        raw = self.rfile.read(length)
+
+        tmpdir = ROOT / "data" / "_uploads"
+        tmpdir.mkdir(parents=True, exist_ok=True)
+        tmp = tmpdir / f"upload_{int(time.time())}{suffix}"
+        tmp.write_bytes(raw)
+
+        stem = pathlib.Path(name).stem
+        game_hint = re.split(r"[_\-\s.]+", stem)[0] or "导入数据"
+        try:
+            payload = _importer().import_file(
+                tmp, out_path=ROOT / "data" / "reviews.json", merge=True, game_override=game_hint,
+            )
+        except Exception as exc:
+            self._json({"ok": False, "error": f"导入异常：{exc}"}, 500)
+            return
+        finally:
+            tmp.unlink(missing_ok=True)
+
+        if payload.get("ok"):
+            payload["reviews"] = reload_reviews()
+        self._json(payload, 200 if payload.get("ok") else 400)
+
     def do_POST(self) -> None:
-        if urlsplit(self.path).path != "/api/chat":
+        path = urlsplit(self.path).path
+        if path == "/api/import":
+            self._import_dataset()
+            return
+        if path != "/api/chat":
             self._json({"error": "not found"}, 404)
             return
         length = int(self.headers.get("Content-Length") or 0)

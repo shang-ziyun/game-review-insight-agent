@@ -64,7 +64,11 @@
 
 ### 接真实数据集
 
-外部数据集（Steam、TapTap、HuggingFace 上的评论语料，或自己从后台导出的 Excel）字段名和分制都不一样，中间需要一层映射。`scripts/import_reviews.py` 负责这件事：
+外部数据集（Steam、TapTap、HuggingFace 上的评论语料，或自己从后台导出的 Excel）字段名和分制都不一样，中间需要一层映射。`scripts/import_reviews.py` 负责这件事。
+
+**① 页面上传（推荐）**：左侧「数据语料」→ 点「导入评论数据集」→ 选文件。上传后会自动合并进语料、清掉检索缓存、刷新左侧条数，并给新游戏生成一张示例卡片，可以直接点着问。支持 `.xlsx / .xlsm / .csv / .jsonl / .json`，单文件上限 30MB。
+
+**② 命令行**（同一份逻辑，`scripts/import_reviews.py` 既被页面调用也被 CLI 调用）：
 
 ```bash
 # Excel 直接传，不用先转 CSV
@@ -156,7 +160,7 @@ LLM_MODEL=deepseek-flash
 ## 评测
 
 ```bash
-python -m unittest discover -s tests    # 30 个单元测试
+python -m unittest discover -s tests    # 33 个单元测试
 python eval/run_eval.py                 # 16 条用例，产出 eval/report.md
 ```
 
@@ -183,7 +187,8 @@ python eval/run_eval.py                 # 16 条用例，产出 eval/report.md
 2. **数据是样例**：360 条、3 款虚构游戏，指标只对这批数据有意义。
 3. **评测判据偏字符串匹配**：`expect_keywords` 按字面命中，真实模型换一种说法就判错（见上一节 q15）；严格一致率对「多调一步」零容忍，需要改成覆盖率 + 冗余度分开看。
 4. **没有 token 级流式**：SSE 推的是事件（`start/tool_call/tool_result/final`），不是逐字输出。
-5. **对比的是版本而非严格时间窗**：数据里每个版本带独立的发布日期区间，所以按版本切等价于按时间窗切；换真实数据（如 Steam 评论，无版本号）时要改成按日期切窗口。
+5. **导入接口没有鉴权**：服务只监听 `127.0.0.1`，所以现在无所谓；要部署到公网，必须先加上传鉴权、文件类型与内容校验，否则任何人都能改语料并让统计结论失真。
+6. **对比的是版本而非严格时间窗**：数据里每个版本带独立的发布日期区间，所以按版本切等价于按时间窗切；换真实数据（如 Steam 评论，无版本号）时要改成按日期切窗口。
 
 ## 目录结构
 

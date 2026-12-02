@@ -317,6 +317,50 @@
     } catch { /* 忽略 */ }
   }
 
+  /* ---------------- 语料导入 ---------------- */
+
+  async function uploadDataset(file) {
+    const box = $('uploadResult');
+    box.className = 'corpus-result busy';
+    box.textContent = `正在导入 ${file.name}…`;
+    try {
+      const buf = await file.arrayBuffer();
+      const r = await fetch('/api/import?name=' + encodeURIComponent(file.name), {
+        method: 'POST',
+        body: buf,
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        box.className = 'corpus-result bad';
+        box.textContent = d.error || '导入失败';
+        return;
+      }
+      const games = Object.keys(d.games || {});
+      const detail = games
+        .map((g) => `${g}（${(d.games[g] || []).join(' / ')}）`)
+        .join('、');
+      const dropped = Object.values(d.dropped || {}).reduce((a, b) => a + b, 0);
+      box.className = 'corpus-result good';
+      box.textContent =
+        `已写入 ${d.written} 条：${detail}` +
+        (dropped ? `，丢弃 ${dropped} 条（缺正文或日期）` : '') +
+        `。当前共 ${d.reviews} 条。`;
+      $('mChunks').textContent = d.reviews;
+      $('corpusCount').textContent = (d.games || 0) + ' 款';
+      $('corpusCount').textContent = games.length + ' 款';
+      if (games.length) {
+        const q = `${games[0]} 最近一个版本为什么差评这么多？`;
+        if (!SUGGESTIONS.some((x) => x.q === q)) {
+          SUGGESTIONS.unshift({ tag: '新语料', q });
+        }
+        renderSuggest();
+      }
+    } catch (e) {
+      box.className = 'corpus-result bad';
+      box.textContent = '上传失败：' + (e && e.message ? e.message : '网络异常');
+    }
+  }
+
   async function boot() {
     $('sidCrumb').textContent = sessionId;
     try {
@@ -326,6 +370,7 @@
       $('statusText').textContent = d.provider === 'mock' ? 'mock 模式（未接模型）' : '已连接';
       $('statusSub').textContent = `模型 ${d.model} · 最多 ${d.max_steps} 步推理`;
       $('mChunks').textContent = d.reviews;
+      $('corpusCount').textContent = (d.games || 0) + ' 款';
       $('mSteps').textContent = d.max_steps + ' 步';
       renderTools(d.tools || []);
       if (d.provider === 'mock') {
@@ -373,6 +418,17 @@
     autoGrow();
     ask(q);
   };
+
+  const uploadBtn = $('uploadBtn');
+  const fileInput = $('fileInput');
+  if (uploadBtn && fileInput) {
+    uploadBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (f) uploadDataset(f);
+      fileInput.value = '';
+    });
+  }
 
   input.addEventListener('input', autoGrow);
   input.addEventListener('keydown', (e) => {

@@ -222,5 +222,86 @@ class TestAgentLoop(unittest.TestCase):
         self.assertGreaterEqual(memory.stats("t-mem")["turns"], 1)
 
 
+class TestDatasetImport(unittest.TestCase):
+    """导入器是"外部数据进系统"的唯一入口，改坏了整个演示就断了。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        import pathlib
+
+        path = pathlib.Path(__file__).resolve().parent.parent / "scripts" / "import_reviews.py"
+        spec = importlib.util.spec_from_file_location("import_reviews_under_test", path)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+
+    def _write(self, tmpdir, name, text):
+        import pathlib
+
+        f = pathlib.Path(tmpdir) / name
+        f.write_text(text, encoding="utf-8")
+        return f
+
+    def test_中文表头能识别并归一化到10分制(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            src = self._write(d, "a.csv",
+                              "游戏名称,评分,评论内容,点赞数,发布时间,版本号\n"
+                              "鸣潮,2,更新后发烫掉帧,156,2026-11-12,3.2\n"
+                              "鸣潮,5,剧情还行,12,2026-10-02,3.1\n")
+            out = __import__("pathlib").Path(d) / "out.json"
+            r = self.mod.import_file(src, out_path=out, merge=False)
+            self.assertTrue(r["ok"])
+            self.assertEqual(r["written"], 2)
+            self.assertEqual(r["scale"], "5")            # 最大 5 分 → 判成 5 星制
+            self.assertEqual(r["games"]["鸣潮"], ["3.1", "3.2"])
+            import json as _json
+
+            rows = _json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual([x["score"] for x in rows], [4.0, 10.0])  # 已 ×2 折到 10 分制
+
+    def test_合并保留其他游戏且替换同名游戏(self):
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            import pathlib
+
+            out = pathlib.Path(d) / "out.json"
+            out.write_text(json.dumps([
+                {"id": "r1", "game": "归墟", "version": "1.3", "user": "u1",
+                 "score": 3.0, "likes": 1, "date": "2026-09-01", "text": "旧数据"},
+                {"id": "r2", "game": "鸣潮", "version": "3.1", "user": "u2",
+                 "score": 9.0, "likes": 1, "date": "2026-10-01", "text": "要被替换"},
+            ], ensure_ascii=False), encoding="utf-8")
+            src = self._write(d, "b.csv",
+                              "游戏名称,评分,评论内容,点赞数,发布时间,版本号\n"
+                              "鸣潮,2,新数据进来了,9,2026-11-12,3.2\n")
+            r = self.mod.import_file(src, out_path=out, merge=True)
+            self.assertTrue(r["ok"])
+            self.assertEqual(r["written"], 1)
+            self.assertEqual(r["kept"], 1)               # 只留下归墟那条
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(len(data), 2)
+            self.assertEqual({x["game"] for x in data}, {"归墟", "鸣潮"})
+            self.assertNotIn("要被替换", {x["text"] for x in data})
+
+    def test_缺正文的行会被丢弃(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            import pathlib
+
+            src = self._write(d, "c.csv",
+                              "游戏名称,评分,评论内容,发布时间\n"
+                              "鸣潮,2,,2026-11-12\n"
+                              "鸣潮,3,有内容,2026-11-13\n")
+            out = pathlib.Path(d) / "out.json"
+            r = self.mod.import_file(src, out_path=out, merge=False)
+            self.assertEqual(r["written"], 1)
+            self.assertEqual(r["dropped"].get("无正文"), 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

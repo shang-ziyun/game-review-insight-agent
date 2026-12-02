@@ -204,36 +204,19 @@ def load_rows(path: pathlib.Path) -> list[dict]:
     return data
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="外部评论数据集 → reviews.json")
-    ap.add_argument("--input", required=True, help="输入文件：.csv / .jsonl / .json")
-    ap.add_argument("--out", default="data/reviews.json", help="输出路径")
-    ap.add_argument("--merge", action="store_true",
-                    help="并入已有文件（同名游戏的旧数据会被替换），不写就整表覆盖")
-    ap.add_argument("--game", default="", help="数据集缺游戏名时统一用这个（单游戏数据集）")
-    ap.add_argument("--split-date", default="", help="无 version 列时按此日期切成 before/after")
-    ap.add_argument("--version", default="", help="数据集缺版本号时统一用这个（单版本数据集）")
-    ap.add_argument("--map", action="append", default=[], metavar="FIELD=COL",
-                    help="手动指定列名，如 --map text=review_text")
-    ap.add_argument("--limit", type=int, default=0, help="只取前 N 条")
-    args = ap.parse_args()
-
-    overrides = dict(m.split("=", 1) for m in args.map)
-    src = pathlib.Path(args.input)
-    if not src.exists():
-        print(f"找不到文件：{src}")
-        return 1
-
+def convert(src: pathlib.Path, game_override: str = "", split_date: str = "",
+            version_override: str = "", overrides: dict[str, str] | None = None,
+            limit: int = 0) -> tuple[list[dict], str, dict]:
+    """把文件里的行转成内部 8 字段记录。返回 (记录, 分制, 丢弃统计)。"""
+    overrides = overrides or {}
     rows = load_rows(src)
-    if args.limit:
-        rows = rows[: args.limit]
+    if limit:
+        rows = rows[:limit]
 
-    # 第一遍：抽 score 判断分制
     raw_scores: list[float] = []
     for row in rows:
-        s = pick(row, "score", overrides)
         try:
-            raw_scores.append(float(s))
+            raw_scores.append(float(pick(row, "score", overrides)))
         except ValueError:
             pass
     scale = detect_scale(raw_scores)
@@ -245,26 +228,24 @@ def main() -> int:
         if len(text) < 2:
             skipped["无正文"] += 1
             continue
-        game = pick(row, "game", overrides) or args.game
+        game = pick(row, "game", overrides) or game_override
         if not game:
             skipped["无游戏名"] += 1
             continue
         date = parse_date(pick(row, "date", overrides))
-        score_raw = pick(row, "score", overrides)
         try:
-            score = normalize_score(float(score_raw), scale)
+            score = normalize_score(float(pick(row, "score", overrides)), scale)
         except ValueError:
             skipped["无评分"] += 1
             continue
 
-        version = pick(row, "version", overrides) or args.version
-        if not version and args.split_date and date:
-            version = "before" if date < args.split_date else "after"
+        version = pick(row, "version", overrides) or version_override
+        if not version and split_date and date:
+            version = "before" if date < split_date else "after"
         if not version:
             version = "all"                  # 单版本：归因可跑，版本对比会提示无法比较
-
         if not date:
-            date = "1970-01-01"              # 缺日期不丢弃，塞到最前面，避免版本排序错乱
+            date = "1970-01-01"              # 缺日期不丢弃，避免版本排序错乱
 
         likes_raw = pick(row, "likes", overrides)
         try:
@@ -282,33 +263,92 @@ def main() -> int:
             "date": date,
             "text": text,
         })
+    return out, scale, skipped
 
-    dst = pathlib.Path(args.out)
+
+def import_file(src, out_path="data/reviews.json", merge: bool = False,
+                game_override: str = "", split_date: str = "",
+                version_override: str = "", overrides: dict[str, str] | None = None,
+                limit: int = 0) -> dict:
+    """文件 → reviews.json。CLI 和 HTTP 接口共用这一份逻辑，避免两套实现走偏。"""
+    src = pathlib.Path(src)
+    if not src.exists():
+        return {"ok": False, "error": f"找不到文件：{src.name}"}
+
+    records, scale, skipped = convert(src, game_override, split_date, version_override, overrides, limit)
+    dst = pathlib.Path(out_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if args.merge and dst.exists():
+    added = len(records)
+    kept_n = 0
+    if merge and dst.exists():
         try:
             kept = json.loads(dst.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             kept = []
-        new_games = {r["game"] for r in out}
+        new_games = {r["game"] for r in records}
         kept = [r for r in kept if r.get("game") not in new_games]
-        out = kept + out
-        for i, r in enumerate(out, 1):
+        kept_n = len(kept)
+        records = kept + records
+        for i, r in enumerate(records, 1):
             r["id"] = f"r{i:04d}"
-        print(f"合并：保留原有 {len(kept)} 条（同游戏的旧数据已被本次替换）")
-    dst.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    games = sorted({r["game"] for r in out})
-    print(f"识别分制：{scale}（已归一化到 1-10）")
-    print(f"写入 {len(out)} 条 → {dst}")
-    print(f"游戏：{'、'.join(games) if games else '（空）'}")
-    for g in games:
-        vs = sorted({r["version"] for r in out if r["game"] == g})
-        print(f"  {g}：{len([r for r in out if r['game'] == g])} 条，版本 {'、'.join(vs)}")
     dropped = {k: v for k, v in skipped.items() if v}
-    if dropped:
-        print(f"丢弃：{dropped}")
-    return 0 if out else 2
+    if not records:
+        return {"ok": False, "written": 0, "scale": scale, "dropped": dropped,
+                "error": "没有解析出有效记录，请检查是否缺少「正文 / 游戏名 / 日期 / 评分」四列"}
+
+    dst.write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
+    games = sorted({r["game"] for r in records})
+    return {
+        "ok": True,
+        "scale": scale,
+        "written": added,
+        "total": len(records),
+        "kept": kept_n,
+        "games": {g: sorted({r["version"] for r in records if r["game"] == g}) for g in games},
+        "dropped": dropped,
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="外部评论数据集 → reviews.json")
+    ap.add_argument("--input", required=True, help="输入文件：.xlsx / .csv / .jsonl / .json")
+    ap.add_argument("--out", default="data/reviews.json", help="输出路径")
+    ap.add_argument("--merge", action="store_true",
+                    help="并入已有文件（同名游戏的旧数据会被替换），不写就整表覆盖")
+    ap.add_argument("--game", default="", help="数据集缺游戏名时统一用这个（单游戏数据集）")
+    ap.add_argument("--split-date", default="", help="无 version 列时按此日期切成 before/after")
+    ap.add_argument("--version", default="", help="数据集缺版本号时统一用这个（单版本数据集）")
+    ap.add_argument("--map", action="append", default=[], metavar="FIELD=COL",
+                    help="手动指定列名，如 --map text=review_text")
+    ap.add_argument("--limit", type=int, default=0, help="只取前 N 条")
+    ap.add_argument("--json", action="store_true", help="输出机器可读的结果（供页面调用）")
+    args = ap.parse_args()
+
+    result = import_file(
+        args.input, out_path=args.out, merge=args.merge,
+        game_override=args.game, split_date=args.split_date,
+        version_override=args.version,
+        overrides=dict(m.split("=", 1) for m in args.map),
+        limit=args.limit,
+    )
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result.get("ok") else (1 if result.get("error", "").startswith("找不到") else 2)
+
+    if not result.get("ok"):
+        print(result.get("error", "导入失败"))
+        return 1 if str(result.get("error", "")).startswith("找不到") else 2
+
+    print(f"识别分制：{result['scale']}（已归一化到 1-10）")
+    print(f"写入 {result['written']} 条 → {args.out}（合并后共 {result['total']} 条）")
+    print(f"游戏：{'、'.join(result['games'])}")
+    for g, vs in result["games"].items():
+        print(f"  {g}：版本 {'、'.join(vs)}")
+    if result["dropped"]:
+        print(f"丢弃：{result['dropped']}")
+    return 0
 
 
 if __name__ == "__main__":

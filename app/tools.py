@@ -31,6 +31,17 @@ def all_reviews() -> list[dict]:
     return _reviews
 
 
+def reload_reviews() -> int:
+    """导入新语料后清掉内存缓存与 BM25 索引，返回当前条数。
+
+    检索索引按 (game, version) 缓存，换了数据如果不清，页面上搜到的还是旧评论。
+    """
+    global _reviews
+    _reviews = None
+    _index_cache.clear()
+    return len(all_reviews())
+
+
 def games() -> list[str]:
     return sorted({r["game"] for r in all_reviews()})
 
