@@ -208,6 +208,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="外部评论数据集 → reviews.json")
     ap.add_argument("--input", required=True, help="输入文件：.csv / .jsonl / .json")
     ap.add_argument("--out", default="data/reviews.json", help="输出路径")
+    ap.add_argument("--merge", action="store_true",
+                    help="并入已有文件（同名游戏的旧数据会被替换），不写就整表覆盖")
     ap.add_argument("--game", default="", help="数据集缺游戏名时统一用这个（单游戏数据集）")
     ap.add_argument("--split-date", default="", help="无 version 列时按此日期切成 before/after")
     ap.add_argument("--version", default="", help="数据集缺版本号时统一用这个（单版本数据集）")
@@ -283,6 +285,17 @@ def main() -> int:
 
     dst = pathlib.Path(args.out)
     dst.parent.mkdir(parents=True, exist_ok=True)
+    if args.merge and dst.exists():
+        try:
+            kept = json.loads(dst.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            kept = []
+        new_games = {r["game"] for r in out}
+        kept = [r for r in kept if r.get("game") not in new_games]
+        out = kept + out
+        for i, r in enumerate(out, 1):
+            r["id"] = f"r{i:04d}"
+        print(f"合并：保留原有 {len(kept)} 条（同游戏的旧数据已被本次替换）")
     dst.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 
     games = sorted({r["game"] for r in out})

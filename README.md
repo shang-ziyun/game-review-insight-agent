@@ -70,10 +70,15 @@
 # Excel 直接传，不用先转 CSV
 python scripts/import_reviews.py --input 鸣潮_评论导出.xlsx --out data/reviews.json
 
+# 想保留原有样例数据，加 --merge（同名游戏的旧数据被替换，其他游戏保留）
+python scripts/import_reviews.py --input 鸣潮_评论导出.xlsx --merge
+
 # CSV / JSONL 同理
 python scripts/import_reviews.py --input steam_reviews.csv --game 归墟 --out data/reviews.json
 python scripts/import_reviews.py --input x.jsonl --split-date 2026-09-01
 ```
+
+⚠️ 不加 `--merge` 时会**整表覆盖** `data/reviews.json`（原有 360 条样例会被替换），只想替换某个游戏时记得加这个开关。
 
 它处理四件麻烦事：
 
