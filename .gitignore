@@ -5,3 +5,6 @@ __pycache__/
 
 # 本地临时文件
 tmp_*.txt
+
+# 本地推送辅助脚本（依赖 PAT，不入库）
+scripts/sync_via_api.py

@@ -22,18 +22,28 @@ import json
 import pathlib
 import re
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 
 # 字段别名：从左到右优先匹配，大小写不敏感
 ALIASES: dict[str, tuple[str, ...]] = {
-    "game": ("game", "app_name", "appname", "app", "title", "game_name", "游戏"),
-    "text": ("text", "review_text", "review", "content", "body", "comment", "评论", "内容"),
-    "score": ("score", "rating", "stars", "star", "recommend", "recommendation", "评分"),
-    "likes": ("likes", "like", "helpful", "votes", "upvotes", "helpfulness", "点赞"),
-    "date": ("date", "posted", "timestamp", "created_at", "created", "time", "时间", "日期"),
-    "version": ("version", "app_version", "build", "版本"),
-    "user": ("user", "author", "steamid", "user_id", "uid", "用户"),
-    "id": ("id", "review_id", "reviewid"),
+    "game": ("game", "app_name", "appname", "app", "title", "game_name", "游戏",
+             "游戏名称", "游戏名", "所属游戏", "产品名称"),
+    "text": ("text", "review_text", "review", "content", "body", "comment", "评论", "内容",
+             "评论内容", "评价内容", "评论正文", "正文"),
+    "score": ("score", "rating", "stars", "star", "recommend", "recommendation", "评分",
+              "打分", "分数", "星级"),
+    "likes": ("likes", "like", "helpful", "votes", "upvotes", "helpfulness", "点赞",
+              "点赞数", "点赞量", "获赞", "有用数"),
+    "date": ("date", "posted", "timestamp", "created_at", "created", "time", "时间", "日期",
+             "发布时间", "评论时间", "评价时间", "创建时间"),
+    "version": ("version", "app_version", "build", "版本", "版本号", "客户端版本"),
+    "user": ("user", "author", "steamid", "user_id", "uid", "用户", "用户名", "昵称"),
+    "id": ("id", "review_id", "reviewid", "评论id", "编号"),
 }
+
+# 所有别名本身也是别的列名时，不许被"包含匹配"抢走（如 text 不能吃掉「评论时间」）
+_RESERVED = {alias for aliases in ALIASES.values() for alias in aliases}
 
 MONTHS = {m: i for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun",
@@ -46,9 +56,16 @@ def pick(row: dict, field: str, overrides: dict[str, str]) -> str:
         key = overrides[field]
         return str(row.get(key, "") or "").strip()
     lower = {str(k).strip().lower(): v for k, v in row.items()}
-    for cand in ALIASES[field]:
-        if cand in lower and str(lower[cand]).strip():
-            return str(lower[cand]).strip()
+    # 先精确匹配，再退到"列名里包含别名"（中文表头常带后缀：游戏名称 / 评论内容 / 发布时间）
+    for exact in (True, False):
+        for cand in ALIASES[field]:
+            for key, value in lower.items():
+                if exact:
+                    hit = key == cand
+                else:
+                    hit = cand in key and key not in _RESERVED
+                if hit and str(value).strip():
+                    return str(value).strip()
     return ""
 
 
@@ -57,6 +74,10 @@ def parse_date(raw: str) -> str:
     s = (raw or "").strip()
     if not s:
         return ""
+    # Excel 日期序列号（1900 起算；1970-01-01 对应 25569）
+    if re.fullmatch(r"\d{5}(?:\.\d+)?", s) and 20000 <= float(s) <= 60000:
+        import datetime as dt
+        return (dt.date(1899, 12, 30) + dt.timedelta(days=int(float(s)))).isoformat()
     # Unix 时间戳（秒或毫秒）
     if re.fullmatch(r"\d{10}|\d{13}", s):
         import datetime as dt
@@ -101,8 +122,73 @@ def normalize_score(raw: float, scale: str) -> float:
     return round(max(1.0, min(10.0, raw)), 1)
 
 
+SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+
+def _col_index(ref: str) -> int:
+    """A1 / BC12 → 0 基数（A=0, BC=54）。"""
+    letters = "".join(ch for ch in ref if ch.isalpha()).upper()
+    n = 0
+    for ch in letters:
+        n = n * 26 + (ord(ch) - 64)
+    return max(n - 1, 0)
+
+
+def read_xlsx(path: pathlib.Path) -> list[dict]:
+    """.xlsx 读取器：直接用 zipfile + XML 解，不依赖 openpyxl。
+
+    Excel 文件本质是一个 zip，里面是若干 XML；只需要 sharedStrings.xml
+    （共享字符串表）和第一张工作表就能还原成二维表。
+    """
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in root.findall(f"{SHEET_NS}si"):
+                shared.append("".join(t.text or "" for t in si.iter(f"{SHEET_NS}t")))
+        sheet = "xl/worksheets/sheet1.xml"
+        if sheet not in names:
+            cands = sorted(n for n in names if n.startswith("xl/worksheets/sheet"))
+            if not cands:
+                raise SystemExit(f"{path.name} 里没找到工作表")
+            sheet = cands[0]
+        root = ET.fromstring(z.read(sheet))
+
+    grid: list[list[str]] = []
+    for row in root.iter(f"{SHEET_NS}row"):
+        cells: dict[int, str] = {}
+        for c in row.findall(f"{SHEET_NS}c"):
+            kind = c.get("t")
+            if kind == "inlineStr":
+                node = c.find(f"{SHEET_NS}is")
+                val = "".join(t.text or "" for t in node.iter(f"{SHEET_NS}t")) if node is not None else ""
+            else:
+                v = c.find(f"{SHEET_NS}v")
+                raw = (v.text or "") if v is not None else ""
+                val = shared[int(raw)] if (kind == "s" and raw.isdigit()) else raw
+            cells[_col_index(c.get("r") or "A1")] = (val or "").strip()
+        if cells:
+            width = max(cells) + 1
+            grid.append([cells.get(i, "") for i in range(width)])
+
+    if not grid:
+        return []
+    header = [h.strip() for h in grid[0]]
+    out = []
+    for r in grid[1:]:
+        if not any(x.strip() for x in r):
+            continue
+        out.append({header[i]: (r[i] if i < len(r) else "") for i in range(len(header)) if header[i]})
+    return out
+
+
 def load_rows(path: pathlib.Path) -> list[dict]:
     suffix = path.suffix.lower()
+    if suffix in (".xlsx", ".xlsm"):
+        return read_xlsx(path)
+    if suffix == ".xls":
+        raise SystemExit("不支持旧版 .xls：请在 Excel / WPS 里「另存为」.xlsx，或导出 CSV UTF-8")
     if suffix == ".csv":
         with path.open(encoding="utf-8-sig", newline="") as f:
             return list(csv.DictReader(f))

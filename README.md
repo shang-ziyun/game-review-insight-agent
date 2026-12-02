@@ -64,18 +64,25 @@
 
 ### 接真实数据集
 
-外部数据集（Steam、TapTap、HuggingFace 上的评论语料）字段名和分制都不一样，中间需要一层映射。`scripts/import_reviews.py` 负责这件事：
+外部数据集（Steam、TapTap、HuggingFace 上的评论语料，或自己从后台导出的 Excel）字段名和分制都不一样，中间需要一层映射。`scripts/import_reviews.py` 负责这件事：
 
 ```bash
+# Excel 直接传，不用先转 CSV
+python scripts/import_reviews.py --input 鸣潮_评论导出.xlsx --out data/reviews.json
+
+# CSV / JSONL 同理
 python scripts/import_reviews.py --input steam_reviews.csv --game 归墟 --out data/reviews.json
 python scripts/import_reviews.py --input x.jsonl --split-date 2026-09-01
 ```
 
-它处理三件麻烦事：
+它处理四件麻烦事：
 
-1. **字段名对齐** —— 按别名表自动找列（`review_text` / `content` / `body` 都认成正文），找不到用 `--map text=review_text` 手动指定；
-2. **分制归一化** —— 自动识别布尔推荐（0/1）、5 星制、10 分制，统一折到内部 1-10 分（差评阈值 4.0、好评阈值 7.0）；
-3. **版本切分** —— 真实评论基本没有 `version` 字段，用 `--split-date` 按发布日期切成 `before` / `after`，版本对比照常工作。
+1. **格式** —— `.xlsx` 用 `zipfile` + XML 直接解，不依赖 openpyxl（项目保持零第三方依赖）；`.xls` 请先另存为 xlsx 或 CSV；
+2. **字段名对齐** —— 按别名表自动找列，中文表头也能认（`游戏名称` / `评论内容` / `发布时间` / `点赞数` / `版本号`），找不到用 `--map text=review_text` 手动指定；
+3. **分制归一化** —— 自动识别布尔推荐（0/1）、5 星制、10 分制，统一折到内部 1-10 分（差评阈值 4.0、好评阈值 7.0）；
+4. **日期与版本** —— Excel 日期序列号（如 `46338`）自动转 `2026-11-12`；真实评论基本没有 `version` 字段时，用 `--split-date` 按发布日期切成 `before` / `after`，版本对比照常工作。
+
+导入只写文件、不碰代码：追加完重启服务，页面左侧的「评论数/游戏数」就会变。**数据是通过文件进系统的，不是聊天框上传的** —— 聊天框只接问题，这是刻意的边界：检索与归因必须基于可审计的固定语料，不能让用户随手塞进来的文本直接影响统计口径。
 
 两个前提要说清楚：**归因词典目前是中文关键词**，纯英文语料会归不出维度（实测返回空），得先补英文同义词或改 embedding 分类；另外**每个版本至少 30–50 条**才有统计意义，样本太少的百分比是噪声。
 
