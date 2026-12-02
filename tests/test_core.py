@@ -9,6 +9,7 @@
 """
 import unittest
 
+from app import config
 from app.memory import SessionMemory, strip_context_hint
 from app.retriever import BM25Index, tokenize
 from app.tools import (
@@ -20,6 +21,15 @@ from app.tools import (
     games,
     search_reviews,
 )
+
+
+def setUpModule():
+    """单元测试必须与本地 .env 解耦。
+
+    开发机上 .env 可能已经指向真实模型，那时候再跑测试会联网、变慢、结果不稳定，
+    还会把"mock 的固定措辞"断言打挂。这里强制切回 mock，保证测试可复现。
+    """
+    config.PROVIDER = "mock"
 
 
 class TestTokenizer(unittest.TestCase):
