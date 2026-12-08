@@ -74,6 +74,18 @@ print(compare_versions('归墟', base_start='2026-11-01', base_end='2026-11-07',
 
 三条版本曲线是刻意设计的：归墟 1.2→1.3 性能与数值恶化（均分 7.28→5.62），星海清扫队 2.0→2.1 付费争议（7.68→4.98），长夜将至 1.0→1.1 修复回温（5.63→7.58）。
 
+### 真实 Steam 中文评论示例
+
+仓库内置 [Counter-Strike 中文评论 CSV](data/real/steam-counter-strike-zh.csv)，可从网页的「数据语料」上传，选择布尔推荐制、预览并确认。导入后可问「Counter-Strike 的低分评论提到了哪些方面？」。同名游戏已有数据会被替换。命令行也可合并到当前语料：
+
+```bash
+python scripts/import_reviews.py --input data/real/steam-counter-strike-zh.csv --score-scale bool --merge
+```
+
+原始语料来自 [kieranpoc 的 Steam Reviews](https://www.kaggle.com/datasets/kieranpoc/steam-reviews)，本样本取自 [adde023 的 Parquet 转存](https://huggingface.co/datasets/adde023/steam-reviews)。数据集页面标注 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)，此 CSV 单独沿用该署名与非商业许可。评论文本来自原玩家，代码的 MIT 许可仅适用于代码。
+
+抽样取转存的 default/train 起始 1600 行，筛选简体中文、完整且非空的评论，按评论 ID 去重。另过滤了 2 条不足两字符的文本；共 79 条，日期范围 2023-09-29 至 2023-10-26（UTC），推荐 76 条，不推荐 3 条。保留原文、推荐标记、点赞数和原评论 ID（加 steam- 前缀），转换时间戳为日期，省略账户信息。1/0 表示推荐/不推荐；导入后展示的十分制分数是映射值。数据没有可靠版本字段，按日期窗口比较。顺序抽取且低分样本很少，统计仅适合验证流程。
+
 ### 接真实数据集
 
 外部数据集（Steam、TapTap、HuggingFace 上的评论语料，或自己从后台导出的 Excel）字段名和分制都不一样，中间需要一层映射。`scripts/import_reviews.py` 负责这件事。
