@@ -253,3 +253,17 @@ docs/           截图
 ## License
 
 MIT
+
+### TapTap App 平台评论实验
+
+数据源为中国区 App Store 的 TapTap 应用（ID 1444595166）用户评价。原始星级采用五星制。仅在本地保存评论及模型，位置为 data/local-taptap。训练输入 reviews.json 需含 text 字段。训练脚本按唯一文本划分训练集与留出集，用八类关键词生成弱标签，再以字符二元组训练多标签线性分类器。输出的匹配指标衡量与弱标签的一致性，人工标注评估尚待完成。
+
+在仓库根目录运行以下命令可重训并启动专用演示实例：
+
+```powershell
+python -m scripts.train_taptap_topics
+python scripts/import_reviews.py --input data/local-taptap/reviews.json --score-scale 5 --out data/local-taptap/agent.json
+$env:REVIEWS_FILE = (Resolve-Path data/local-taptap/agent.json).Path
+$env:LLM_PROVIDER = 'mock'
+python -m app.server 8011
+```

@@ -11,3 +11,5 @@ scripts/sync_via_api.py
 
 # 上传临时目录
 data/_uploads/
+
+data/local-taptap/

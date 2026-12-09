@@ -10,6 +10,8 @@
 """
 import json
 import pathlib
+import os
+from . import platform_topics
 from datetime import date
 from threading import RLock
 from statistics import mean
@@ -18,7 +20,7 @@ from .aspects import NEGATIVE_MAX, POSITIVE_MIN, aspects_of
 from .retriever import BM25Index
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-REVIEWS_FILE = ROOT / "data" / "reviews.json"
+REVIEWS_FILE = pathlib.Path(os.environ.get("REVIEWS_FILE") or ROOT / "data" / "reviews.json")
 
 _reviews: list[dict] | None = None
 _index_cache: dict[tuple[str, str], BM25Index] = {}
@@ -127,7 +129,7 @@ def _sentence_for(text: str, aspect: str) -> str:
     """
     from .aspects import ASPECT_KEYS
 
-    keys = ASPECT_KEYS.get(aspect, ())
+    keys = ASPECT_KEYS.get(aspect, platform_topics.SEEDS.get(aspect, ()))
     for sent in text.split("。"):
         if any(k in sent.lower() for k in keys):
             sent = sent.strip()
@@ -182,7 +184,7 @@ def analyze_aspects(game: str, version: str = "") -> str:
     # 方面归因：统计提及数与其中的差评数
     stats: dict[str, dict] = {}
     for r in rows:
-        for a in aspects_of(r["text"]):
+        for a in (platform_topics.classify(r["text"]) if r["game"] == "TapTap App" else aspects_of(r["text"])):
             s = stats.setdefault(a, {"mention": 0, "neg": 0, "pos": 0, "top_neg": None, "top_pos": None})
             s["mention"] += 1
             if r["score"] <= NEGATIVE_MAX:
@@ -298,7 +300,7 @@ def _compare_rows(game, old, new, base_label, target_label, excluded=0) -> str:
         counter: dict[str, int] = {}
         for r in rows:
             if r["score"] <= NEGATIVE_MAX:
-                for a in aspects_of(r["text"]):
+                for a in (platform_topics.classify(r["text"]) if r["game"] == "TapTap App" else aspects_of(r["text"])):
                     counter[a] = counter.get(a, 0) + 1
         return counter
 
